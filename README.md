@@ -1,0 +1,124 @@
+# 大圣Ai · tela-Studio
+
+把 [sfumato-ai/tela](https://github.com/sfumato-ai/tela)（MiniMax-H3 的 C++20/CUDA 裸机推理引擎）封装成 Windows 桌面工具。
+不用敲命令，在窗口里填提示词、丢参考图，点一下就出带声音的视频。
+
+![主界面](screenshots/main.png)
+
+## 为什么用 tela（和 ncnn 版比）
+
+| | h3-ncnn-Studio（ncnn 后端） | **tela-Studio（tela 后端）** |
+|---|---|---|
+| 权重 | 191.9 GB（BF16） | **11 GB（INT4，三个模式各一）** |
+| 加载时间 | 90~125 秒 | **6~7 秒** |
+| 显存 | 12~16 GB | **6 GB 起**（16 GB 卡全量常驻） |
+| 文本编码 | 每次重算 | **常驻服务 + KV 前缀缓存，第二次 0 秒** |
+| 推理 | Vulkan（ncnn） | CUDA/PTX 自研 kernel |
+
+实测（RTX 5070 Ti，48 GB 内存）：
+
+| 场景 | 耗时 |
+|---|---|
+| 832×480 / 48 帧 / 5 步，**首次**（含 16.9 秒文本编码） | 28 秒 |
+| 同上，**第二次**（KV 缓存命中，编码 0.0 秒） | **10 秒** |
+| 736×1312 / 73 帧 / 5 步 | 79 秒 |
+
+**本工具的核心设计就是围绕这个缓存做的**：界面常驻一个 `tela serve`，同一提示词第二次生成从 28 秒压到 10 秒。
+
+## 快速开始
+
+1. **下载 tela**：从 [tela Releases](https://github.com/sfumato-ai/tela/releases) 拿 `tela-windows-x86_64.zip`，解压到任意英文目录（例如 `E:\h3-tela\tela`）。
+2. **准备模型**（约 34 GB，三个模式都下才完整）：
+
+```
+E:\h3-tela\models\
+├─ diffusion_models\
+│   ├─ minimax-h3-ref2va-int4.safetensors     11.77 GB  Ref2VA
+│   ├─ minimax-h3-fl2va-int4.safetensors      11.78 GB  FL2VA
+│   └─ minimax-h3-image-int4.safetensors      11.79 GB  静帧
+├─ text_encoders\
+│   └─ qwen3vl_32b_minimax_h3_int8_convrot.safetensors  25.28 GB
+├─ vae\
+│   ├─ minimax_h3_video_vae_int8_convrot.safetensors
+│   ├─ minimax_h3_audio_vae_fp32.safetensors
+│   └─ minimax_h3_image_vae_fp16.safetensors
+└─ loras\                                       可选
+```
+
+INT4 权重来自 [`sfumato-ai/MiniMax-H3-INT4`](https://huggingface.co/sfumato-ai/MiniMax-H3-INT4)，
+文本编码器和 VAE 来自 `Comfy-Org/MiniMax-H3`。**如果你已经装了 ComfyUI，可以直接把这两个目录用
+目录联接（junction）指过去，省 30 GB 下载**：
+
+```bat
+mklink /J "E:\h3-tela\models\text_encoders" "E:\ComfyUI\...\models\text_encoders"
+mklink /J "E:\h3-tela\models\vae" "E:\ComfyUI\...\models\vae"
+```
+
+3. **运行 `tela-Studio.exe`**，顶部「tela 程序」选到 `tela.exe`，模型目录选到 `models`。
+4. 填提示词、丢参考图，点「开始生成」。
+
+## 三种模式
+
+| 页签 | tela checkpoint | 说明 |
+|---|---|---|
+| 多模态参考 Ref2VA | `minimax-h3-ref2va-int4` | 1~4 张参考图，提示词里作为 `<Picture 1..N>` |
+| 首尾帧 FL2VA | `minimax-h3-fl2va-int4` | 首帧必填；尾帧可空（空了自由收尾） |
+| 静帧 Image | `minimax-h3-image-int4` | 单张静帧 |
+
+切换模式时工具会**自动重启对应的 tela serve**（一个 serve 只服务一个 checkpoint）。
+
+## 已经替你处理掉的三个坑
+
+1. **中文路径会崩**：tela 走 ANSI 读文件，路径里有中文会变成乱码。
+   工具会自动把参考图**复制一份到 `data\refs\`（ASCII 名）**再交出去，原图不动，日志里写明转存了哪个。
+
+2. **中文提示词过命令行会乱码**：工具**不走命令行**，走 HTTP JSON（UTF-8），中文直接可用。
+
+3. **INT4 挂 LoRA 必须 `:branch`**：默认的 `:fold` 对预量化权重会报错。
+   工具自动拼 `文件名:1.0:branch`。
+
+另外：**输出绝不覆盖**——默认文件名带日期+时间戳、按天分目录，重名自动加 `_2`、`_3`。
+
+## 参数
+
+| 参数 | 说明 |
+|---|---|
+| 分辨率 | 必须 32 的倍数；832×480 是速度最好的档 |
+| 时长(秒) | 自动 ×24 换算成帧数，旁边实时显示 |
+| 步数 | 配 pika LoRA 用 5；不挂 LoRA 建议 12~20 |
+| 种子 | -1 = 随机 |
+| 显存预算 | 0 = auto（tela 自己规划）；也可填 `8192` 这类数值（MB） |
+| LoRA | 从模型目录 `loras\` 里选，自动 `:branch` |
+
+## 已知限制
+
+- 一次只能跑一个任务（接口是同步的，取消要等当前请求返回）。
+- 界面关闭时会杀掉 `tela serve`，下次启动要重新加载 6 秒。
+- Image 模式需要单独的 `minimax-h3-image-int4` 权重。
+- 需要 NVIDIA 驱动支持 CUDA 12.8+；tela 包内自带 cublas/cudart，不用装 CUDA Toolkit。
+- `ffmpeg` 需要在 PATH 里（tela 用来封装 mp4）。
+
+## 从源码构建
+
+```bat
+build.cmd
+```
+
+只要 .NET Framework 4.x 自带的 `csc.exe`。源码：
+
+- `H3Tela.cs`：核心工具（HTTP、路径、内存/显存、中文转存、不覆盖）
+- `ServeHost.cs`：tela serve 进程管理（启动/健康检查/释放显存）
+- `MainForm.cs`：界面
+- `SelfTest.cs`：内置回归测试
+- `Program.cs`：入口
+
+```bat
+tela-Studio.exe --selftest    :: 跑内置自检（18 项）
+```
+
+## 许可
+
+- **本工具（界面）**：MIT。
+- **tela**：只调用，不包含；其许可见 [sfumato-ai/tela](https://github.com/sfumato-ai/tela)。
+- **MiniMax-H3 模型权重**：受 MiniMax H3 Community License 约束，商用前请自行阅读。
+- 本仓库**不含**任何模型文件。
