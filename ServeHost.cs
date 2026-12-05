@@ -1,0 +1,120 @@
+// ServeHost.cs - 管理 tela serve 常驻进程（权重常驻 + KV 缓存）
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+
+namespace TelaStudio
+{
+    public class ServeHost
+    {
+        Process proc;
+        public string Port = AppInfo.DefaultPort;
+        public string CurrentCheckpoint = "";
+        public string CurrentLora = "";
+        public string LogPath = "";
+
+        public bool IsRunning
+        {
+            get { try { return proc != null && !proc.HasExited; } catch { return false; } }
+        }
+
+        /// <summary>启动 serve。checkpoint 是 models\diffusion_models 下的文件名。</summary>
+        public void Start(string exePath, string modelsDir, string checkpoint, string lora, string port, Action<string> log)
+        {
+            Stop();
+            Port = string.IsNullOrEmpty(port) ? AppInfo.DefaultPort : port;
+            LogPath = Path.Combine(AppInfo.DataDir, "serve.log");
+            try { if (File.Exists(LogPath)) File.Delete(LogPath); } catch { }
+
+            string args = "serve --models \"" + modelsDir + "\"";
+            if (!string.IsNullOrEmpty(checkpoint)) args += " --checkpoint \"" + checkpoint + "\"";
+            if (!string.IsNullOrEmpty(lora)) args += " --lora " + lora;
+            args += " --listen 127.0.0.1:" + Port;
+
+            ProcessStartInfo si = new ProcessStartInfo(exePath, args);
+            si.UseShellExecute = false;
+            si.CreateNoWindow = true;
+            si.WorkingDirectory = Path.GetDirectoryName(exePath);
+            si.RedirectStandardOutput = true;
+            si.RedirectStandardError = true;
+            si.RedirectStandardInput = true;
+
+            proc = new Process();
+            proc.StartInfo = si;
+            proc.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) AppendLog(e.Data); };
+            proc.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) AppendLog(e.Data); };
+            proc.Start();
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
+
+            CurrentCheckpoint = checkpoint;
+            CurrentLora = lora;
+            if (log != null) log("已启动 tela serve（端口 " + Port + "，checkpoint " + checkpoint + "）");
+        }
+
+        void AppendLog(string line)
+        {
+            try { File.AppendAllText(LogPath, line + Environment.NewLine, System.Text.Encoding.UTF8); }
+            catch { }
+        }
+
+        /// <summary>轮询 /health 直到 ready。返回是否成功。</summary>
+        public bool WaitReady(int timeoutSec, Action<string> log)
+        {
+            DateTime deadline = DateTime.Now.AddSeconds(timeoutSec);
+            while (DateTime.Now < deadline)
+            {
+                if (proc == null || proc.HasExited)
+                {
+                    if (log != null) log("tela serve 已退出（退出码 " + (proc == null ? "?" : proc.ExitCode.ToString()) + "）");
+                    return false;
+                }
+                System.Collections.Generic.Dictionary<string, object> h = Core.Health(Port);
+                if (Core.IsReady(h))
+                {
+                    if (log != null) log("tela serve 就绪（" + Core.GetStr(h, "gpu") + "，显存空闲 " + Core.GetLong(h, "vram_free_mb") + " MB）");
+                    return true;
+                }
+                Thread.Sleep(1000);
+            }
+            if (log != null) log("等待 tela serve 就绪超时（" + timeoutSec + " 秒）");
+            return false;
+        }
+
+        /// <summary>释放显存（POST /free），进程保留。</summary>
+        public bool Free()
+        {
+            try { Core.HttpPostJson("http://127.0.0.1:" + Port + "/free", "{}", 30); return true; }
+            catch { return false; }
+        }
+
+        public void Stop()
+        {
+            try
+            {
+                if (proc != null && !proc.HasExited)
+                {
+                    try { proc.Kill(); } catch { }
+                    try { proc.WaitForExit(5000); } catch { }
+                }
+            }
+            catch { }
+            try { if (proc != null) proc.Dispose(); } catch { }
+            proc = null;
+        }
+
+        /// <summary>读 serve 日志最后几行（给界面显示）。</summary>
+        public string TailLog(int lines)
+        {
+            try
+            {
+                if (!File.Exists(LogPath)) return "";
+                string[] all = File.ReadAllLines(LogPath);
+                int start = Math.Max(0, all.Length - lines);
+                return string.Join(Environment.NewLine, all, start, all.Length - start);
+            }
+            catch { return ""; }
+        }
+    }
+}
