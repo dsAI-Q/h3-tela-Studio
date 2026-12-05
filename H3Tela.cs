@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.1.1";
+        public const string Version = "0.1.2";
         public const string Title = "大圣Ai · tela-Studio";
         public const string DefaultPort = "8765";
 
@@ -114,6 +114,9 @@ namespace TelaStudio
         public int Steps = 5;
         public int Seed = -1;
         public string Lora = "";                // 文件名（不含目录）
+        public string Sampler = "lcm";          // lcm | euler | piflow
+        public double Cfg = 1.0;
+        public int Crf = 16;
         public string OutputPath = "";
         public string Checkpoint = "";          // 空 = 按模式默认
         public string VramBudget = "";          // 空 = auto
