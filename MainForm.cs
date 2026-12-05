@@ -45,6 +45,17 @@ namespace TelaStudio
         DateTime runStart;
         System.Windows.Forms.Timer tick;
 
+        /// <summary>无人值守参数（--auto-run 时由 Program 填）。</summary>
+        public string AutoMode = "";
+        public string AutoPrompt = "";
+        public string[] AutoRefs;
+        public string AutoFirst = "";
+        public string AutoLast = "";
+        public int AutoW, AutoH, AutoSecMilli, AutoSteps;
+        public string AutoLora = "";
+        public string AutoOut = "";
+        public bool AutoRun;
+
         public MainForm()
         {
             Text = AppInfo.Title + " " + AppInfo.Version;
@@ -68,6 +79,13 @@ namespace TelaStudio
                 tick.Interval = 1000;
                 tick.Tick += delegate { UpdateTimer(); };
                 tick.Start();
+                if (AutoRun)
+                {
+                    System.Windows.Forms.Timer t2 = new System.Windows.Forms.Timer();
+                    t2.Interval = 900;
+                    t2.Tick += delegate { t2.Stop(); StartAutoRun(); };
+                    t2.Start();
+                }
             };
             FormClosing += delegate
             {
@@ -406,6 +424,7 @@ namespace TelaStudio
             txtModels = new TextBox();
             txtModels.SetBounds(86, y + 31, 500, 24);
             txtModels.Text = AppInfo.DefaultModels;
+            txtModels.LostFocus += delegate { RefreshResources(); };
             p.Controls.Add(txtModels);
             btnPickModels = new Button(); btnPickModels.Text = "选择…";
             btnPickModels.SetBounds(594, y + 30, 70, 26);
@@ -622,6 +641,57 @@ namespace TelaStudio
 
         // ---------------- 生成 ----------------
 
+        /// <summary>给 --auto-run 用：直接设程序路径。</summary>
+        public void SetTelaPath(string p) { txtTela.Text = p; }
+
+        /// <summary>给 --auto-run 用：直接设模型目录。</summary>
+        public void SetModelsPath(string p) { txtModels.Text = p; RefreshResources(); }
+
+        /// <summary>--auto-run：填好参数直接开跑，不点界面。</summary>
+        void StartAutoRun()
+        {
+            try
+            {
+                if (AutoMode == "fl2va") tabs.SelectedIndex = 1;
+                else if (AutoMode == "image") tabs.SelectedIndex = 2;
+                else tabs.SelectedIndex = 0;
+
+                if (AutoMode == "fl2va")
+                {
+                    if (AutoPrompt.Length > 0) txtPromptFL.Text = AutoPrompt;
+                    if (AutoFirst.Length > 0) txtFirst.Text = AutoFirst;
+                    if (AutoLast.Length > 0) txtLast.Text = AutoLast;
+                }
+                else if (AutoMode == "image")
+                {
+                    if (AutoPrompt.Length > 0) txtPromptImg.Text = AutoPrompt;
+                }
+                else
+                {
+                    if (AutoPrompt.Length > 0) txtPromptRef.Text = AutoPrompt;
+                    if (AutoRefs != null) foreach (string r in AutoRefs) if (r.Length > 0) lstRefs.Items.Add(r);
+                }
+
+                if (AutoW > 0) numW.Value = AutoW;
+                if (AutoH > 0) numH.Value = AutoH;
+                if (AutoSecMilli > 0) numSec.Value = AutoSecMilli / 1000m;
+                if (AutoSteps > 0) numSteps.Value = AutoSteps;
+                if (AutoLora.Length > 0)
+                {
+                    for (int i = 0; i < cboLora.Items.Count; i++)
+                        if (cboLora.Items[i].ToString().IndexOf(AutoLora, StringComparison.OrdinalIgnoreCase) >= 0)
+                        { cboLora.SelectedIndex = i; break; }
+                }
+                RefreshFps();
+                Log("无人值守模式：开始执行");
+                StartJob();
+            }
+            catch (Exception ex)
+            {
+                Log("自动执行失败：" + ex.Message);
+            }
+        }
+
         string CurrentCheckpointForMode()
         {
             string mode = tabs.SelectedIndex == 0 ? "ref2va" : (tabs.SelectedIndex == 1 ? "fl2va" : "image");
@@ -690,13 +760,16 @@ namespace TelaStudio
             j.Steps = (int)numSteps.Value;
             j.Seed = (int)numSeed.Value;
             j.VramBudget = numVram.Value > 0 ? ((int)numVram.Value).ToString() + "mb" : "auto";
-            j.OutputPath = Core.UniquePath(Core.MakeDefaultOutput(j.Mode, j.Mode == "image" ? ".png" : ".mp4"));
+            j.OutputPath = AutoOut.Length > 0
+                ? Core.UniquePath(AutoOut)
+                : Core.UniquePath(Core.MakeDefaultOutput(j.Mode, j.Mode == "image" ? ".png" : ".mp4"));
             if (cboLora.SelectedIndex > 0) j.Lora = cboLora.SelectedItem.ToString();
             return j;
         }
 
         void RunWorker(string exe, string modelsDir, string checkpoint, RenderJob job)
         {
+            List<string> tempRefs = new List<string>();
             try
             {
                 string lora = job.Lora.Length > 0 ? job.Lora + ":1.0:branch" : "";
@@ -712,18 +785,19 @@ namespace TelaStudio
                     SetStatus("复用已就绪的 tela serve（KV 缓存生效）…");
                 }
 
-                // 参考图转 ASCII
+                // 参考图转 ASCII（转存出来的副本任务结束会删掉，原图不动）
                 List<string> refs = new List<string>();
                 foreach (string refPath in job.Refs)
                 {
                     string note;
                     string safe = Core.SafePath(refPath, out note);
                     if (note.Length > 0) Log(note);
+                    if (safe != refPath) tempRefs.Add(safe);
                     refs.Add(safe);
                 }
                 string first = job.FirstFrame, last = job.LastFrame;
-                if (first.Length > 0) { string n1; first = Core.SafePath(first, out n1); if (n1.Length > 0) Log(n1); }
-                if (last.Length > 0) { string n2; last = Core.SafePath(last, out n2); if (n2.Length > 0) Log(n2); }
+                if (first.Length > 0) { string n1; string s1 = Core.SafePath(first, out n1); if (n1.Length > 0) Log(n1); if (s1 != first) tempRefs.Add(s1); first = s1; }
+                if (last.Length > 0) { string n2; string s2 = Core.SafePath(last, out n2); if (n2.Length > 0) Log(n2); if (s2 != last) tempRefs.Add(s2); last = s2; }
 
                 Dictionary<string, object> body = new Dictionary<string, object>();
                 body["prompt"] = job.Prompt;
@@ -772,6 +846,13 @@ namespace TelaStudio
                 if (tail.Length > 0) Log("—— tela 日志尾部 ——" + Environment.NewLine + tail);
                 Finish(false, "失败：" + ex.Message);
             }
+            finally
+            {
+                foreach (string t in tempRefs)
+                {
+                    try { if (File.Exists(t)) File.Delete(t); } catch { }
+                }
+            }
         }
 
         void Finish(bool ok, string msg)
@@ -785,6 +866,18 @@ namespace TelaStudio
                 lblStatus.Text = msg;
                 lblStatus.ForeColor = ok ? Color.FromArgb(20, 110, 60) : Color.FromArgb(180, 40, 40);
                 Log(msg);
+                if (AutoRun)
+                {
+                    System.Windows.Forms.Timer q = new System.Windows.Forms.Timer();
+                    q.Interval = 1200;
+                    q.Tick += delegate
+                    {
+                        q.Stop();
+                        try { serve.Stop(); } catch { }
+                        Close();
+                    };
+                    q.Start();
+                }
             }
             catch { }
         }
