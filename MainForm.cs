@@ -33,6 +33,10 @@ namespace TelaStudio
 
         // 输出与日志
         RichTextBox txtLog;
+        PictureBox picQr1, picQr2;
+        bool showingAd = true;
+        StringBuilder runLogBuf = new StringBuilder();
+        Font logFont = new Font("Consolas", 9f);
 
         // 底部
         Button btnStart, btnCancel;
@@ -75,6 +79,7 @@ namespace TelaStudio
             {
                 CheckTela();
                 RefreshResources();
+                ShowAdCard();
                 tick = new System.Windows.Forms.Timer();
                 tick.Interval = 1000;
                 tick.Tick += delegate { UpdateTimer(); };
@@ -495,18 +500,144 @@ namespace TelaStudio
             txtLog.ReadOnly = true;
             txtLog.BackColor = Color.FromArgb(18, 24, 26);
             txtLog.ForeColor = Color.FromArgb(210, 235, 235);
-            txtLog.Font = new Font("Consolas", 9f);
+            txtLog.Font = logFont;
             txtLog.BorderStyle = BorderStyle.None;
+            txtLog.DoubleClick += delegate { try { if (showingAd) ShowRunLog(); else ShowAdCard(); } catch { } };
             Controls.Add(txtLog);
+
+            // 两张二维码压在日志框右侧（不单独加框）
+            picQr1 = MakeQrPicture("qr_group.png", "qr_group.png", 836, 540, 76, 78);
+            picQr2 = MakeQrPicture("qr_comfy.png", "qr_comfy.png", 922, 544, 74, 74);
+        }
+
+        PictureBox MakeQrPicture(string resName, string fileName, int x, int y, int w, int h)
+        {
+            PictureBox p = new PictureBox();
+            p.SetBounds(x, y, w, h);
+            p.BackColor = Color.White;
+            p.SizeMode = PictureBoxSizeMode.Zoom;
+            p.BorderStyle = BorderStyle.None;
+            p.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            Bitmap bm = LoadResImage(resName, fileName);
+            if (bm != null) p.Image = bm;
+            Controls.Add(p);
+            p.BringToFront();
+            return p;
+        }
+
+        // 资源里取图，取不到再找程序目录同名文件
+        static Bitmap LoadResImage(string resName, string fileName)
+        {
+            try
+            {
+                System.Reflection.Assembly asm = System.Reflection.Assembly.GetExecutingAssembly();
+                using (Stream s = asm.GetManifestResourceStream(resName))
+                    if (s != null) return new Bitmap(s);
+            }
+            catch { }
+            try
+            {
+                string fp = Path.Combine(AppInfo.AppDir, fileName);
+                if (File.Exists(fp)) return new Bitmap(fp);
+            }
+            catch { }
+            return null;
+        }
+
+        static string RtfText(string s)
+        {
+            if (s == null) return "";
+            return s.Replace("\\", "\\\\").Replace("{", "\\{").Replace("}", "\\}")
+                    .Replace("\r", "").Replace("\n", " ");
+        }
+
+        static void AddAdLinkLine(StringBuilder sb, string label, string url, int fs, string sls)
+        {
+            sb.Append(@"\pard\f0\fs" + fs + sls + @"\cf1 ");
+            sb.Append(RtfText(label));
+            sb.Append(@"{\cf2\ul ").Append(RtfText(url)).Append(@"}\ul0\cf0\par ");
+        }
+
+        /// <summary>日志框里那张品牌名片（文字可复制、链接可点、右侧两张二维码）。</summary>
+        string BuildAdRtf()
+        {
+            StringBuilder sb = new StringBuilder();
+            int fs = 14, fsT = 16, fsB = 18, sl = 200;
+            string sls = @"\sl-" + sl + @"\slmult0";
+            sb.Append(@"{\rtf1\ansi\ansicpg936\deff0");
+            sb.Append(@"{\fonttbl{\f0\fnil\fcharset134 Microsoft YaHei UI;}}");
+            sb.Append(@"{\colortbl;\red38\green52\blue60;\red0\green90\blue186;\red176\green32\blue32;\red110\green120\blue120;}");
+            sb.Append(@"\viewkind4\uc1\pard\f0\fs" + fsT + " ");
+            sb.Append(@"\b\fs" + fsB + @" 大圣Ai学习基地\b0\fs" + fsT + @"\cf1  · 大圣Ai自习室\cf0\par ");
+            AddAdLinkLine(sb, "大圣Ai-BLOG：", "https://dashengai.pages.dev/", fs, sls);
+            AddAdLinkLine(sb, "油管频道：", "https://youtu.be/p0uEXwDDAeI", fs, sls);
+            AddAdLinkLine(sb, "UP主B站：", "https://space.bilibili.com/2083795366", fs, sls);
+            AddAdLinkLine(sb, "电报Telegram：", "https://t.me/xiaozcomfyui", fs, sls);
+            AddAdLinkLine(sb, "X推特：", "https://x.com/dashengai_comfy", fs, sls);
+            sb.Append(@"\pard\f0\fs" + fs + sls + @"\cf1 公众号：大时代Ai　QQ学习群：1051067251\cf0\par ");
+            AddAdLinkLine(sb, "更多工作流：", "https://docs.qq.com/doc/p/425ff71f35534e92d83b857d6a2b576f147a3215", fs, sls);
+            sb.Append(@"\pard\f0\fs" + fs + sls + @"\cf3 商务微信：qrock168　（右侧扫码：QQ群 / ComfyUI 招生）\cf0\par }");
+            return sb.ToString();
+        }
+
+        void ShowAdCard()
+        {
+            showingAd = true;
+            try
+            {
+                txtLog.Rtf = BuildAdRtf();
+                txtLog.Select(0, 0);
+                txtLog.ScrollToCaret();
+                if (picQr1 != null) picQr1.Visible = picQr1.Image != null;
+                if (picQr2 != null) picQr2.Visible = picQr2.Image != null;
+            }
+            catch
+            {
+                try { txtLog.Text = "大圣Ai自习室　https://dashengai.pages.dev/"; } catch { }
+            }
+        }
+
+        void ShowRunLog()
+        {
+            showingAd = false;
+            try
+            {
+                if (picQr1 != null) picQr1.Visible = false;
+                if (picQr2 != null) picQr2.Visible = false;
+                txtLog.Clear();
+                txtLog.Font = logFont;
+                txtLog.Text = runLogBuf.ToString();
+                txtLog.Select(Math.Max(0, txtLog.TextLength - 1), 0);
+                txtLog.ScrollToCaret();
+            }
+            catch { }
+        }
+
+        /// <summary>开始生成：隐藏名片，日志占满整个框。</summary>
+        void BeginRunLog()
+        {
+            showingAd = false;
+            runLogBuf.Length = 0;
+            try
+            {
+                if (picQr1 != null) picQr1.Visible = false;
+                if (picQr2 != null) picQr2.Visible = false;
+                txtLog.Clear();
+                txtLog.Font = logFont;
+            }
+            catch { }
         }
 
         public void Log(string s)
         {
-            if (txtLog == null) return;
             try
             {
                 if (InvokeRequired) { BeginInvoke((Action)delegate { Log(s); }); return; }
-                txtLog.AppendText("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + s + Environment.NewLine);
+                string line = "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + s + Environment.NewLine;
+                runLogBuf.Append(line);
+                if (runLogBuf.Length > 40000) runLogBuf.Remove(0, runLogBuf.Length - 30000);
+                if (showingAd) return;   // 空闲时日志框是品牌名片，不往里写
+                txtLog.AppendText(line);
                 txtLog.SelectionStart = txtLog.TextLength;
                 txtLog.ScrollToCaret();
             }
@@ -724,6 +855,7 @@ namespace TelaStudio
 
             cancelRequested = false;
             runStart = DateTime.Now;
+            BeginRunLog();
             btnStart.Enabled = false;
             btnCancel.Enabled = true;
             bar.MarqueeAnimationSpeed = 30;
@@ -866,6 +998,7 @@ namespace TelaStudio
                 lblStatus.Text = msg;
                 lblStatus.ForeColor = ok ? Color.FromArgb(20, 110, 60) : Color.FromArgb(180, 40, 40);
                 Log(msg);
+                if (ok && !AutoRun) ShowAdCard();   // 成功跑完恢复名片；失败保留诊断日志
                 if (AutoRun)
                 {
                     System.Windows.Forms.Timer q = new System.Windows.Forms.Timer();
