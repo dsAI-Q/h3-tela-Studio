@@ -1,0 +1,79 @@
+大圣Ai · tela-Studio 使用说明
+=================================
+
+一、这是什么
+------------
+把 sfumato-ai/tela（MiniMax-H3 的 C++/CUDA 推理引擎）做成 Windows 窗口程序。
+不用敲命令，填提示词、丢参考图，点一下就出带声音的视频。
+
+比之前的 h3-ncnn-Studio 小 16 倍、加载快 15 倍、生成快 2~3 倍。
+
+二、第一次用
+------------
+1. 下载 tela：https://github.com/sfumato-ai/tela/releases
+   拿 tela-windows-x86_64.zip，解压到英文目录（例如 E:\h3-tela\tela）。
+2. 准备模型，放在一个 models 目录下，结构必须是：
+
+   models\diffusion_models\minimax-h3-ref2va-int4.safetensors
+   models\diffusion_models\minimax-h3-fl2va-int4.safetensors
+   models\diffusion_models\minimax-h3-image-int4.safetensors
+   models\text_encoders\qwen3vl_32b_minimax_h3_int8_convrot.safetensors
+   models\vae\minimax_h3_video_vae_int8_convrot.safetensors
+   models\vae\minimax_h3_audio_vae_fp32.safetensors
+   models\vae\minimax_h3_image_vae_fp16.safetensors
+   models\loras\  （可选，加速 LoRA 放这里）
+
+   如果你装了 ComfyUI，text_encoders 和 vae 可以直接用目录联接指过去，省 30GB：
+
+   mklink /J "你的models\text_encoders" "E:\ComfyUI\...\models\text_encoders"
+   mklink /J "你的models\vae" "E:\ComfyUI\...\models\vae"
+
+3. 打开 tela-Studio.exe：
+   - 顶部「tela 程序」选到 tela.exe
+   - 参数区「模型目录」选到 models
+   - 状态显示「程序就绪　模型目录 存在」就对了
+
+三、三种模式
+------------
+多模态参考 Ref2VA
+  丢 1~4 张参考图，提示词里它会被当成 <Picture 1>、<Picture 2>……
+
+首尾帧 FL2VA
+  首帧必填；尾帧可以不填（让它自由收尾）。
+
+静帧 Image
+  出单张静帧，需要 image checkpoint。
+
+四、参数怎么填
+--------------
+分辨率    必须 32 的倍数。832×480 最快，736×1312 是竖屏高质量。
+时长(秒)  自动换算帧数，旁边会显示「= xx 帧」。
+步数      挂了 pika LoRA 填 5；不挂 LoRA 建议 12~20。
+种子      -1 随机。
+显存预算  0 = 让 tela 自己算；也可以填 8192 这种数字（MB）。
+LoRA      从 models\loras 里选。工具会自动加 :branch（INT4 必须）。
+
+五、几个已经替你处理好的坑
+--------------------------
+1. 参考图路径有中文？工具会自动复制一份到 data\refs（英文名），原图不动。
+2. 中文提示词？直接写，走的是 JSON，不会乱码。
+3. 挂 LoRA 报错？工具已经自动加 :branch，不用管。
+4. 会不会覆盖上一版视频？不会。文件名带日期和时间，重名自动加 _2。
+
+六、常见问题
+------------
+Q: 点开始没反应？
+A: 看下面日志框。第一次要先加载 11GB 权重，大约 6~10 秒；
+   之后同一提示词再生成会快很多（缓存命中，10 秒左右）。
+
+Q: 报「tela serve 没起来」？
+A: 一般是 tela.exe 路径不对，或者显卡驱动太旧（需要 CUDA 12.8+）。
+
+Q: 显存不够？
+A: 把分辨率调小（832×480），或者把显存预算填小一点让它走流式加载。
+
+Q: 想换模型？
+A: 参数区「模型」下拉框里选。切换模式时工具会自动重启对应的 checkpoint。
+
+Q: 关掉窗口后显存没释放？
+A: 工具退出时会杀掉 tela serve。如果残留，任务管理器结束 tela.exe 即可。
