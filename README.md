@@ -5,6 +5,8 @@
 
 ![主界面](screenshots/main.png)
 
+![日志框里的品牌名片](screenshots/adcard.png)
+
 ## 为什么用 tela（和 ncnn 版比）
 
 | | h3-ncnn-Studio（ncnn 后端） | **tela-Studio（tela 后端）** |
