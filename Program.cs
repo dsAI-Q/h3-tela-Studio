@@ -70,6 +70,10 @@ namespace TelaStudio
             if (int.TryParse(Arg(a, "--steps", "0"), out v)) f.AutoSteps = v;
             if (int.TryParse(Arg(a, "--sec-ms", "0"), out v)) f.AutoSecMilli = v;
             f.AutoLora = Arg(a, "--lora", "");
+            f.AutoSampler = Arg(a, "--sampler", "");
+            double d;
+            if (double.TryParse(Arg(a, "--cfg", "0"), out d)) f.AutoCfg = d;
+            if (int.TryParse(Arg(a, "--crf", "0"), out v)) f.AutoCrf = v;
             f.AutoOut = Arg(a, "--out", "");
 
             string tela = Arg(a, "--tela", "");
