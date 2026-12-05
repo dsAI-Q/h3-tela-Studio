@@ -11,6 +11,8 @@ if not exist "%CSC%" (
 "%CSC%" /nologo /codepage:65001 /target:winexe /platform:anycpu /optimize+ /warn:4 ^
   /out:tela-Studio.exe ^
   /win32icon:icon.ico ^
+  /resource:qr_group.png,qr_group.png ^
+  /resource:qr_comfy.png,qr_comfy.png ^
   /r:System.dll /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll ^
   H3Tela.cs ServeHost.cs MainForm.cs SelfTest.cs Program.cs
 
