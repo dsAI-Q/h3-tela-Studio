@@ -116,6 +116,22 @@ build.cmd
 tela-Studio.exe --selftest    :: 跑内置自检（18 项）
 ```
 
+### 无人值守（CLI）
+
+```bat
+tela-Studio.exe --auto-run --mode ref2va ^
+  --refs "E:\pic\a.png;E:\pic\b.png" ^
+  --prompt "中文提示词" ^
+  --w 832 --h 480 --sec-ms 2000 --steps 5 ^
+  --lora pika_h3_flex_ref2va_v1_bf16.safetensors ^
+  --out "E:\out\x.mp4" ^
+  --tela "E:\h3-tela\tela\bin\tela.exe" ^
+  --models "E:\h3-tela\models"
+```
+
+`--mode` 可选 `ref2va` / `fl2va` / `image`；FL2VA 用 `--first <path>`（`--last` 可空）。
+跑完自动退出，退出码 0 = 成功。中英文提示词都可以，走的是 Unicode 参数 + JSON。
+
 ## 许可
 
 - **本工具（界面）**：MIT。
