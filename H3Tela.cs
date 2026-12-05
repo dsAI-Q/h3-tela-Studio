@@ -15,11 +15,60 @@ namespace TelaStudio
     {
         public const string Version = "0.1.0";
         public const string Title = "大圣Ai · tela-Studio";
-        /// <summary>tela.exe 默认位置（可在界面改）。</summary>
-        public const string DefaultTelaExe = @"E:\h3-tela\tela\bin\tela.exe";
-        /// <summary>默认模型根目录。</summary>
-        public const string DefaultModels = @"E:\h3-tela\models";
         public const string DefaultPort = "8765";
+
+        /// <summary>
+        /// tela.exe 默认位置：先找程序目录下的 tela/bin/tela.exe（便携布局），
+        /// 再找上一级的 tela/bin，最后回退到作者机器上的常见位置；都没有就留空让用户选。
+        /// </summary>
+        public static string DefaultTelaExe
+        {
+            get
+            {
+                try
+                {
+                    string[] cands = new string[]
+                    {
+                        Path.Combine(AppDir, "tela", "bin", "tela.exe"),
+                        Path.Combine(AppDir, "tela.exe"),
+                        Path.Combine(AppDir, "..", "tela", "bin", "tela.exe"),
+                        @"E:\h3-tela\tela\bin\tela.exe",
+                        @"C:\tela\bin\tela.exe",
+                    };
+                    foreach (string c in cands)
+                    {
+                        string f = Path.GetFullPath(c);
+                        if (File.Exists(f)) return f;
+                    }
+                }
+                catch { }
+                return "";
+            }
+        }
+
+        /// <summary>模型根目录：程序目录\models 优先，其次上一级，最后作者机器路径。</summary>
+        public static string DefaultModels
+        {
+            get
+            {
+                try
+                {
+                    string[] cands = new string[]
+                    {
+                        Path.Combine(AppDir, "models"),
+                        Path.Combine(AppDir, "..", "models"),
+                        @"E:\h3-tela\models",
+                    };
+                    foreach (string c in cands)
+                    {
+                        string d = Path.GetFullPath(c);
+                        if (Directory.Exists(Path.Combine(d, "diffusion_models"))) return d;
+                    }
+                }
+                catch { }
+                return Path.Combine(AppDir, "models");
+            }
+        }
 
         public static string AppDir
         {
