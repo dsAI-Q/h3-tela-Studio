@@ -1,0 +1,830 @@
+// MainForm.cs - tela-Studio 主界面
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace TelaStudio
+{
+    public class MainForm : Form
+    {
+        // 头部
+        TextBox txtTela, txtModels;
+        Label lblExeState, lblStatus, lblMem;
+        Button btnPickTela, btnPickModels, btnFree;
+
+        // 页签
+        TabControl tabs;
+        TabPage tabRef, tabFL, tabImg;
+        TextBox txtPromptRef, txtPromptFL, txtPromptImg;
+        ListBox lstRefs;
+        TextBox txtFirst, txtLast;
+        Button btnAddRef, btnClearRef, btnPickFirst, btnPickLast;
+        Label lblRefHint;
+
+        // 参数
+        NumericUpDown numW, numH, numSec, numSteps, numSeed, numVram;
+        ComboBox cboLora, cboCkpt;
+        Label lblFps, lblLoraHint;
+
+        // 输出与日志
+        RichTextBox txtLog;
+
+        // 底部
+        Button btnStart, btnCancel;
+        ProgressBar bar;
+        Label lblTimer;
+
+        ServeHost serve = new ServeHost();
+        Thread worker;
+        volatile bool cancelRequested;
+        DateTime runStart;
+        System.Windows.Forms.Timer tick;
+
+        public MainForm()
+        {
+            Text = AppInfo.Title + " " + AppInfo.Version;
+            ClientSize = new Size(1020, 760);
+            MinimumSize = new Size(900, 680);
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = Color.FromArgb(245, 247, 247);
+            try { Icon = Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location); } catch { }
+
+            BuildHeader();
+            BuildTabs();
+            BuildParams();
+            BuildLog();
+            BuildFooter();
+
+            Load += delegate
+            {
+                CheckTela();
+                RefreshResources();
+                tick = new System.Windows.Forms.Timer();
+                tick.Interval = 1000;
+                tick.Tick += delegate { UpdateTimer(); };
+                tick.Start();
+            };
+            FormClosing += delegate
+            {
+                if (worker != null && worker.IsAlive)
+                {
+                    if (MessageBox.Show(this, "正在生成，确定退出？", "确认", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                        return;
+                    cancelRequested = true;
+                }
+                try { serve.Stop(); } catch { }
+            };
+        }
+
+        // ---------------- 头部 ----------------
+
+        void BuildHeader()
+        {
+            Panel head = new Panel();
+            head.SetBounds(0, 0, 1020, 66);
+            head.BackColor = Color.FromArgb(12, 74, 78);
+            Controls.Add(head);
+            head.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            head.Width = ClientSize.Width;
+
+            Label title = new Label();
+            title.Text = "大圣Ai · tela-Studio";
+            title.ForeColor = Color.White;
+            title.Font = new Font("Microsoft YaHei UI", 15f, FontStyle.Bold);
+            title.SetBounds(14, 6, 300, 30);
+            head.Controls.Add(title);
+
+            Label sub = new Label();
+            sub.Text = "sfumato tela · MiniMax-H3 本地推理";
+            sub.ForeColor = Color.FromArgb(178, 226, 226);
+            sub.SetBounds(14, 38, 300, 20);
+            head.Controls.Add(sub);
+
+            Label l1 = new Label();
+            l1.Text = "tela 程序";
+            l1.ForeColor = Color.FromArgb(200, 235, 235);
+            l1.SetBounds(330, 8, 70, 20);
+            head.Controls.Add(l1);
+
+            txtTela = new TextBox();
+            txtTela.SetBounds(404, 5, 380, 24);
+            txtTela.Text = AppInfo.DefaultTelaExe;
+            txtTela.TextChanged += delegate { CheckTela(); };
+            txtTela.Enter += delegate { txtTela.SelectAll(); };
+            txtTela.LostFocus += delegate { AcceptTelaPath(txtTela.Text); };
+            txtTela.AllowDrop = true;
+            txtTela.DragEnter += delegate(object s, DragEventArgs e)
+            { e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; };
+            txtTela.DragDrop += delegate(object s, DragEventArgs e)
+            {
+                string[] fs = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (fs != null && fs.Length > 0) AcceptTelaPath(fs[0]);
+            };
+            head.Controls.Add(txtTela);
+
+            btnPickTela = new Button();
+            btnPickTela.Text = "选择";
+            btnPickTela.SetBounds(790, 4, 56, 25);
+            btnPickTela.Click += delegate { PickTela(); };
+            head.Controls.Add(btnPickTela);
+
+            lblExeState = new Label();
+            lblExeState.SetBounds(330, 34, 660, 20);
+            lblExeState.Text = "检查中…";
+            lblExeState.ForeColor = Color.FromArgb(255, 226, 150);
+            head.Controls.Add(lblExeState);
+
+            AddStretch(head, StretchMode.W);
+            AddStretch(txtTela, StretchMode.W);
+            AddStretch(btnPickTela, StretchMode.MoveX);
+            AddStretch(lblExeState, StretchMode.W);
+        }
+
+        void AcceptTelaPath(string raw)
+        {
+            string p = (raw ?? "").Trim().Trim('"');
+            if (p.Length == 0) return;
+            if (Directory.Exists(p))
+            {
+                string cand = Path.Combine(p, "tela.exe");
+                if (!File.Exists(cand)) cand = Path.Combine(p, "bin", "tela.exe");
+                if (File.Exists(cand)) { txtTela.Text = cand; return; }
+            }
+            if (p != txtTela.Text) txtTela.Text = p;
+            CheckTela();
+        }
+
+        void PickTela()
+        {
+            ContextMenuStrip m = new ContextMenuStrip();
+            m.ShowImageMargin = false;
+            ToolStripMenuItem a = new ToolStripMenuItem("选择 tela.exe 文件…");
+            a.Click += delegate
+            {
+                OpenFileDialog d = new OpenFileDialog();
+                d.Filter = "tela 程序|tela.exe|可执行文件|*.exe";
+                d.Title = "选择 tela.exe";
+                try { d.InitialDirectory = Path.GetDirectoryName(txtTela.Text); } catch { }
+                if (d.ShowDialog(this) == DialogResult.OK) txtTela.Text = d.FileName;
+            };
+            ToolStripMenuItem b = new ToolStripMenuItem("选择 tela 所在的文件夹…");
+            b.Click += delegate
+            {
+                FolderBrowserDialog d = new FolderBrowserDialog();
+                d.Description = "选择包含 tela.exe 的文件夹（或解压目录，会自动找 bin\\tela.exe）";
+                try { d.SelectedPath = Path.GetDirectoryName(txtTela.Text); } catch { }
+                if (d.ShowDialog(this) == DialogResult.OK) AcceptTelaPath(d.SelectedPath);
+            };
+            m.Items.Add(a);
+            m.Items.Add(b);
+            m.Show(btnPickTela, new Point(0, btnPickTela.Height));
+        }
+
+        void CheckTela()
+        {
+            if (lblExeState == null) return;
+            string p = (txtTela.Text ?? "").Trim().Trim('"');
+            if (Directory.Exists(p))
+            {
+                lblExeState.Text = "这是文件夹，要指到里面的 tela.exe；点「选择」→「选择 tela 所在的文件夹」也行";
+                lblExeState.ForeColor = Color.FromArgb(255, 210, 120);
+                return;
+            }
+            if (!File.Exists(p))
+            {
+                lblExeState.Text = "程序不存在，请重新选择（可粘贴路径或把 tela.exe 拖进来）";
+                lblExeState.ForeColor = Color.FromArgb(255, 190, 190);
+                return;
+            }
+            lblExeState.Text = "程序就绪　模型目录 " + (Directory.Exists(txtModels.Text) ? "存在" : "未找到");
+            lblExeState.ForeColor = Color.FromArgb(170, 255, 210);
+        }
+
+        // ---------------- 页签 ----------------
+
+        void BuildTabs()
+        {
+            tabs = new TabControl();
+            tabs.SetBounds(12, 74, 996, 316);
+            tabs.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            tabs.SelectedIndexChanged += delegate { SyncMode(); };
+            Controls.Add(tabs);
+
+            tabRef = new TabPage("多模态参考 Ref2VA");
+            tabRef.BackColor = Color.White;
+            tabs.TabPages.Add(tabRef);
+
+            Label r1 = new Label();
+            r1.Text = "提示词（中文可用）";
+            r1.SetBounds(12, 8, 300, 20);
+            tabRef.Controls.Add(r1);
+            txtPromptRef = MakePrompt();
+            txtPromptRef.SetBounds(12, 30, 660, 170);
+            tabRef.Controls.Add(txtPromptRef);
+
+            Label r2 = new Label();
+            r2.Text = "参考图（1~4 张）";
+            r2.SetBounds(684, 8, 300, 20);
+            tabRef.Controls.Add(r2);
+            lstRefs = new ListBox();
+            lstRefs.SetBounds(684, 30, 290, 140);
+            lstRefs.HorizontalScrollbar = true;
+            lstRefs.AllowDrop = true;
+            lstRefs.DragEnter += delegate(object s, DragEventArgs e)
+            { e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; };
+            lstRefs.DragDrop += delegate(object s, DragEventArgs e)
+            {
+                string[] fs = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (fs != null) foreach (string f in fs) AddRef(f);
+            };
+            tabRef.Controls.Add(lstRefs);
+
+            btnAddRef = new Button(); btnAddRef.Text = "添加…";
+            btnAddRef.SetBounds(684, 176, 90, 26);
+            btnAddRef.Click += delegate
+            {
+                OpenFileDialog d = new OpenFileDialog();
+                d.Filter = "图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp";
+                d.Multiselect = true;
+                d.Title = "选择参考图（第一张是 <Picture 1>）";
+                if (d.ShowDialog(this) == DialogResult.OK) foreach (string f in d.FileNames) AddRef(f);
+            };
+            tabRef.Controls.Add(btnAddRef);
+
+            btnClearRef = new Button(); btnClearRef.Text = "清空";
+            btnClearRef.SetBounds(784, 176, 70, 26);
+            btnClearRef.Click += delegate { lstRefs.Items.Clear(); RefreshRefHint(); };
+            tabRef.Controls.Add(btnClearRef);
+
+            lblRefHint = new Label();
+            lblRefHint.Text = "参考图路径含中文会自动转存副本，原图不动";
+            lblRefHint.ForeColor = Color.Gray;
+            lblRefHint.SetBounds(12, 206, 660, 20);
+            tabRef.Controls.Add(lblRefHint);
+
+            // FL2VA
+            tabFL = new TabPage("首尾帧 FL2VA");
+            tabFL.BackColor = Color.White;
+            tabs.TabPages.Add(tabFL);
+
+            Label f1 = new Label(); f1.Text = "提示词"; f1.SetBounds(12, 8, 300, 20);
+            tabFL.Controls.Add(f1);
+            txtPromptFL = MakePrompt();
+            txtPromptFL.SetBounds(12, 30, 660, 100);
+            tabFL.Controls.Add(txtPromptFL);
+
+            Label f2 = new Label(); f2.Text = "首帧（必填）"; f2.SetBounds(12, 140, 200, 20);
+            tabFL.Controls.Add(f2);
+            txtFirst = new TextBox(); txtFirst.SetBounds(12, 162, 560, 24);
+            tabFL.Controls.Add(txtFirst);
+            btnPickFirst = new Button(); btnPickFirst.Text = "选择…"; btnPickFirst.SetBounds(580, 161, 80, 26);
+            btnPickFirst.Click += delegate
+            {
+                OpenFileDialog d = new OpenFileDialog();
+                d.Filter = "图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp";
+                if (d.ShowDialog(this) == DialogResult.OK) txtFirst.Text = d.FileName;
+            };
+            tabFL.Controls.Add(btnPickFirst);
+
+            Label f3 = new Label(); f3.Text = "尾帧（可空，空了让它自由收尾）"; f3.SetBounds(12, 192, 400, 20);
+            tabFL.Controls.Add(f3);
+            txtLast = new TextBox(); txtLast.SetBounds(12, 214, 560, 24);
+            tabFL.Controls.Add(txtLast);
+            btnPickLast = new Button(); btnPickLast.Text = "选择…"; btnPickLast.SetBounds(580, 213, 80, 26);
+            btnPickLast.Click += delegate
+            {
+                OpenFileDialog d = new OpenFileDialog();
+                d.Filter = "图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp";
+                if (d.ShowDialog(this) == DialogResult.OK) txtLast.Text = d.FileName;
+            };
+            tabFL.Controls.Add(btnPickLast);
+
+            Label f4 = new Label();
+            f4.Text = "首帧必填；只放首帧也可以跑（尾帧自由生成）";
+            f4.ForeColor = Color.Gray; f4.SetBounds(12, 246, 660, 20);
+            tabFL.Controls.Add(f4);
+
+            // Image
+            tabImg = new TabPage("静帧 Image");
+            tabImg.BackColor = Color.White;
+            tabs.TabPages.Add(tabImg);
+
+            Label i1 = new Label(); i1.Text = "提示词"; i1.SetBounds(12, 8, 300, 20);
+            tabImg.Controls.Add(i1);
+            txtPromptImg = MakePrompt();
+            txtPromptImg.SetBounds(12, 30, 660, 170);
+            tabImg.Controls.Add(txtPromptImg);
+
+            Label i2 = new Label();
+            i2.Text = "静帧模式需要一个 Image checkpoint（minimax-h3-image-int4），\r\n还没下的话先别选这个页签。";
+            i2.ForeColor = Color.Gray;
+            i2.SetBounds(12, 208, 660, 40);
+            tabImg.Controls.Add(i2);
+        }
+
+        TextBox MakePrompt()
+        {
+            TextBox t = new TextBox();
+            t.Multiline = true;
+            t.ScrollBars = ScrollBars.Vertical;
+            t.Font = new Font("Microsoft YaHei UI", 9.5f);
+            return t;
+        }
+
+        void AddRef(string f)
+        {
+            if (lstRefs.Items.Count >= 4) { Log("参考图最多 4 张"); return; }
+            lstRefs.Items.Add(f);
+            RefreshRefHint();
+        }
+
+        void RefreshRefHint()
+        {
+            if (lblRefHint == null) return;
+            int n = lstRefs.Items.Count;
+            lblRefHint.Text = n == 0
+                ? "参考图路径含中文会自动转存副本，原图不动"
+                : "已选 " + n + " 张：" + Path.GetFileName(lstRefs.Items[0].ToString()) + (n > 1 ? " 等" : "");
+        }
+
+        // ---------------- 参数 ----------------
+
+        void BuildParams()
+        {
+            Panel p = new Panel();
+            p.SetBounds(12, 396, 996, 130);
+            p.BackColor = Color.White;
+            p.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            Controls.Add(p);
+            p.BorderStyle = BorderStyle.FixedSingle;
+
+            int y = 10;
+            MkLabel(p, "分辨率", 10, y);
+            numW = MkNum(p, 70, y - 3, 70, 64, 2048, 32, 832);
+            Label x = new Label(); x.Text = "×"; x.SetBounds(144, y, 16, 20); p.Controls.Add(x);
+            numH = MkNum(p, 162, y - 3, 70, 64, 2048, 32, 480);
+
+            MkLabel(p, "时长(秒)", 250, y);
+            numSec = MkNum(p, 316, y - 3, 70, 0.25m, 40m, 0.25m, 2m);
+            numSec.DecimalPlaces = 2;
+            lblFps = new Label();
+            lblFps.SetBounds(392, y, 150, 20);
+            lblFps.ForeColor = Color.Gray;
+            p.Controls.Add(lblFps);
+            numSec.ValueChanged += delegate { RefreshFps(); };
+            RefreshFps();
+
+            MkLabel(p, "步数", 550, y);
+            numSteps = MkNum(p, 592, y - 3, 60, 1, 50, 1, 5);
+
+            MkLabel(p, "种子", 664, y);
+            numSeed = MkNum(p, 706, y - 3, 70, -1, 2147483647, 1, -1);
+
+            MkLabel(p, "显存预算", 790, y);
+            numVram = MkNum(p, 860, y - 3, 70, 0, 96000, 512, 0);
+
+            y = 44;
+            MkLabel(p, "模型", 10, y);
+            cboCkpt = new ComboBox();
+            cboCkpt.SetBounds(70, y - 3, 340, 24);
+            cboCkpt.DropDownStyle = ComboBoxStyle.DropDownList;
+            p.Controls.Add(cboCkpt);
+
+            MkLabel(p, "LoRA", 430, y);
+            cboLora = new ComboBox();
+            cboLora.SetBounds(478, y - 3, 380, 24);
+            cboLora.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboLora.SelectedIndexChanged += delegate { RefreshLoraHint(); };
+            p.Controls.Add(cboLora);
+
+            MkLabel(p, "模型目录", 10, y + 34);
+            txtModels = new TextBox();
+            txtModels.SetBounds(86, y + 31, 500, 24);
+            txtModels.Text = AppInfo.DefaultModels;
+            p.Controls.Add(txtModels);
+            btnPickModels = new Button(); btnPickModels.Text = "选择…";
+            btnPickModels.SetBounds(594, y + 30, 70, 26);
+            btnPickModels.Click += delegate
+            {
+                FolderBrowserDialog d = new FolderBrowserDialog();
+                d.Description = "选择模型根目录（含 diffusion_models / text_encoders / vae / loras）";
+                try { d.SelectedPath = txtModels.Text; } catch { }
+                if (d.ShowDialog(this) == DialogResult.OK) { txtModels.Text = d.SelectedPath; RefreshResources(); }
+            };
+            p.Controls.Add(btnPickModels);
+
+            lblLoraHint = new Label();
+            lblLoraHint.Text = "INT4 模型用 :branch 挂 LoRA（界面自动处理）";
+            lblLoraHint.ForeColor = Color.Gray;
+            lblLoraHint.SetBounds(674, y + 34, 320, 20);
+            p.Controls.Add(lblLoraHint);
+
+            AddStretch(p, StretchMode.W);
+            AddStretch(cboLora, StretchMode.W);
+            AddStretch(txtModels, StretchMode.W);
+            AddStretch(lblLoraHint, StretchMode.W);
+        }
+
+        Label MkLabel(Control parent, string text, int x, int y)
+        {
+            Label l = new Label();
+            l.Text = text;
+            l.AutoSize = true;
+            l.SetBounds(x, y, 60, 20);
+            parent.Controls.Add(l);
+            return l;
+        }
+
+        NumericUpDown MkNum(Control parent, int x, int y, int w, decimal min, decimal max, decimal step, decimal val)
+        {
+            NumericUpDown n = new NumericUpDown();
+            n.SetBounds(x, y, w, 24);
+            n.Minimum = min; n.Maximum = max; n.Increment = step; n.Value = val;
+            parent.Controls.Add(n);
+            return n;
+        }
+
+        void RefreshFps()
+        {
+            if (lblFps == null) return;
+            int frames = (int)Math.Round((double)numSec.Value * 24);
+            if (frames < 1) frames = 1;
+            lblFps.Text = "= " + frames + " 帧 · " + (frames / 24.0).ToString("0.00") + " 秒";
+        }
+
+        void RefreshLoraHint()
+        {
+            if (lblLoraHint == null) return;
+            string s = cboLora.SelectedIndex <= 0 ? "" : cboLora.SelectedItem.ToString();
+            lblLoraHint.Text = s.Length == 0
+                ? "不挂 LoRA"
+                : "将用 :branch 挂载（INT4 不能 :fold）";
+        }
+
+        // ---------------- 日志 ----------------
+
+        void BuildLog()
+        {
+            txtLog = new RichTextBox();
+            txtLog.SetBounds(12, 534, 996, 150);
+            txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+            txtLog.ReadOnly = true;
+            txtLog.BackColor = Color.FromArgb(18, 24, 26);
+            txtLog.ForeColor = Color.FromArgb(210, 235, 235);
+            txtLog.Font = new Font("Consolas", 9f);
+            txtLog.BorderStyle = BorderStyle.None;
+            Controls.Add(txtLog);
+        }
+
+        public void Log(string s)
+        {
+            if (txtLog == null) return;
+            try
+            {
+                if (InvokeRequired) { BeginInvoke((Action)delegate { Log(s); }); return; }
+                txtLog.AppendText("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + s + Environment.NewLine);
+                txtLog.SelectionStart = txtLog.TextLength;
+                txtLog.ScrollToCaret();
+            }
+            catch { }
+        }
+
+        // ---------------- 底部 ----------------
+
+        void BuildFooter()
+        {
+            Panel f = new Panel();
+            f.SetBounds(0, 690, ClientSize.Width, 70);
+            f.BackColor = Color.FromArgb(235, 240, 240);
+            f.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            Controls.Add(f);
+
+            btnStart = new Button();
+            btnStart.Text = "开始生成";
+            btnStart.SetBounds(12, 10, 120, 34);
+            btnStart.Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold);
+            btnStart.BackColor = Color.FromArgb(22, 130, 110);
+            btnStart.ForeColor = Color.White;
+            btnStart.Click += delegate { StartJob(); };
+            f.Controls.Add(btnStart);
+
+            btnCancel = new Button();
+            btnCancel.Text = "取消";
+            btnCancel.SetBounds(140, 10, 80, 34);
+            btnCancel.Enabled = false;
+            btnCancel.Click += delegate
+            {
+                if (worker == null || !worker.IsAlive) { Log("当前没有任务"); return; }
+                cancelRequested = true;
+                Log("已中断：正在关闭 tela serve（当前请求会被打断）");
+                try { serve.Stop(); } catch { }
+            };
+            f.Controls.Add(btnCancel);
+
+            btnFree = new Button();
+            btnFree.Text = "释放显存";
+            btnFree.SetBounds(228, 10, 90, 34);
+            btnFree.Click += delegate
+            {
+                if (serve.Free()) Log("已请求 tela 释放显存");
+                else Log("释放失败：tela serve 没在运行");
+            };
+            f.Controls.Add(btnFree);
+
+            bar = new ProgressBar();
+            bar.SetBounds(330, 16, 300, 22);
+            bar.Style = ProgressBarStyle.Marquee;
+            bar.MarqueeAnimationSpeed = 0;
+            f.Controls.Add(bar);
+
+            lblTimer = new Label();
+            lblTimer.SetBounds(640, 16, 120, 22);
+            lblTimer.Text = "00:00";
+            f.Controls.Add(lblTimer);
+
+            lblStatus = new Label();
+            lblStatus.SetBounds(12, 48, 700, 20);
+            lblStatus.ForeColor = Color.FromArgb(60, 80, 80);
+            lblStatus.Text = "就绪";
+            f.Controls.Add(lblStatus);
+
+            lblMem = new Label();
+            lblMem.SetBounds(760, 48, 250, 20);
+            lblMem.ForeColor = Color.FromArgb(60, 80, 80);
+            lblMem.Text = "内存 —";
+            f.Controls.Add(lblMem);
+
+            AddStretch(f, StretchMode.W);
+            AddStretch(bar, StretchMode.W);
+            AddStretch(lblTimer, StretchMode.MoveX);
+            AddStretch(lblStatus, StretchMode.W);
+            AddStretch(lblMem, StretchMode.MoveX);
+        }
+
+        void UpdateTimer()
+        {
+            long avail = Core.AvailPhysMB();
+            long total = Core.TotalPhysMB();
+            long gf, gt;
+            Core.GpuMemory(out gf, out gt);
+            string mem = "内存 " + (avail < 0 ? "—" : (avail / 1024) + "/" + (total / 1024) + " GB");
+            if (gt > 0) mem += " · 显存 " + (gf / 1024) + "/" + (gt / 1024) + " GB";
+            lblMem.Text = mem;
+
+            if (worker != null && worker.IsAlive)
+                lblTimer.Text = ((DateTime.Now - runStart).ToString(@"mm\:ss"));
+        }
+
+        // ---------------- 资源刷新 ----------------
+
+        void RefreshResources()
+        {
+            if (cboCkpt == null) return;
+            string md = txtModels.Text.Trim();
+            string dm = Path.Combine(md, "diffusion_models");
+            cboCkpt.Items.Clear();
+            try
+            {
+                if (Directory.Exists(dm))
+                    foreach (string f in Directory.GetFiles(dm, "*.safetensors"))
+                        cboCkpt.Items.Add(Path.GetFileName(f));
+            }
+            catch { }
+            int pick = 0;
+            for (int i = 0; i < cboCkpt.Items.Count; i++)
+                if (cboCkpt.Items[i].ToString().IndexOf("ref2va", StringComparison.OrdinalIgnoreCase) >= 0) { pick = i; break; }
+            if (cboCkpt.Items.Count > 0) cboCkpt.SelectedIndex = pick;
+            else { cboCkpt.Items.Add("（没找到 checkpoint）"); cboCkpt.SelectedIndex = 0; }
+
+            string ld = Path.Combine(md, "loras");
+            cboLora.Items.Clear();
+            cboLora.Items.Add("（不挂 LoRA）");
+            try
+            {
+                if (Directory.Exists(ld))
+                    foreach (string f in Directory.GetFiles(ld, "*.safetensors"))
+                        cboLora.Items.Add(Path.GetFileName(f));
+            }
+            catch { }
+            cboLora.SelectedIndex = 0;
+            RefreshLoraHint();
+        }
+
+        void SyncMode()
+        {
+            if (tabs.SelectedIndex == 0) { lblRefHint.Text = "Ref2VA：参考图作为 <Picture 1..N>"; }
+        }
+
+        // ---------------- 生成 ----------------
+
+        string CurrentCheckpointForMode()
+        {
+            string mode = tabs.SelectedIndex == 0 ? "ref2va" : (tabs.SelectedIndex == 1 ? "fl2va" : "image");
+            if (cboCkpt.SelectedItem == null) return "";
+            string sel = cboCkpt.SelectedItem.ToString();
+            if (sel.IndexOf("ref2va", StringComparison.OrdinalIgnoreCase) >= 0 && mode == "ref2va") return sel;
+            if (sel.IndexOf("fl2va", StringComparison.OrdinalIgnoreCase) >= 0 && mode == "fl2va") return sel;
+            if (sel.IndexOf("image", StringComparison.OrdinalIgnoreCase) >= 0 && mode == "image") return sel;
+            // 没匹配就从列表里按模式找
+            foreach (object o in cboCkpt.Items)
+            {
+                string s = o.ToString();
+                if (mode == "ref2va" && s.IndexOf("ref2va", StringComparison.OrdinalIgnoreCase) >= 0) return s;
+                if (mode == "fl2va" && s.IndexOf("fl2va", StringComparison.OrdinalIgnoreCase) >= 0) return s;
+                if (mode == "image" && s.IndexOf("image", StringComparison.OrdinalIgnoreCase) >= 0) return s;
+            }
+            return sel;
+        }
+
+        void StartJob()
+        {
+            if (worker != null && worker.IsAlive) { Log("已有任务在跑"); return; }
+            string exe = txtTela.Text.Trim();
+            if (!File.Exists(exe)) { Log("找不到 tela.exe，请先选程序"); MessageBox.Show(this, "找不到 tela.exe", "提示"); return; }
+            string md = txtModels.Text.Trim();
+            if (!Directory.Exists(Path.Combine(md, "diffusion_models"))) { Log("模型目录不对：缺 diffusion_models"); return; }
+
+            RenderJob job = BuildJob();
+            if (job == null) return;
+
+            cancelRequested = false;
+            runStart = DateTime.Now;
+            btnStart.Enabled = false;
+            btnCancel.Enabled = true;
+            bar.MarqueeAnimationSpeed = 30;
+            lblStatus.Text = "准备中…";
+
+            string ckpt = CurrentCheckpointForMode();
+            worker = new Thread(delegate () { RunWorker(exe, md, ckpt, job); });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
+        RenderJob BuildJob()
+        {
+            RenderJob j = new RenderJob();
+            j.Mode = tabs.SelectedIndex == 0 ? "ref2va" : (tabs.SelectedIndex == 1 ? "fl2va" : "image");
+            j.Prompt = (j.Mode == "ref2va" ? txtPromptRef.Text : (j.Mode == "fl2va" ? txtPromptFL.Text : txtPromptImg.Text)).Trim();
+            if (j.Prompt.Length == 0) { MessageBox.Show(this, "请先填提示词", "提示"); return null; }
+            if (j.Mode == "ref2va")
+            {
+                foreach (object o in lstRefs.Items) j.Refs.Add(o.ToString());
+                if (j.Refs.Count == 0) { MessageBox.Show(this, "Ref2VA 至少要一张参考图", "提示"); return null; }
+            }
+            else if (j.Mode == "fl2va")
+            {
+                j.FirstFrame = txtFirst.Text.Trim();
+                if (j.FirstFrame.Length == 0) { MessageBox.Show(this, "首帧必填（只放首帧也可以）", "提示"); return null; }
+                if (!File.Exists(j.FirstFrame)) { MessageBox.Show(this, "首帧文件不存在", "提示"); return null; }
+                j.LastFrame = txtLast.Text.Trim();
+                if (j.LastFrame.Length > 0 && !File.Exists(j.LastFrame)) { MessageBox.Show(this, "尾帧文件不存在", "提示"); return null; }
+            }
+            j.Width = (int)numW.Value;
+            j.Height = (int)numH.Value;
+            j.Frames = (int)Math.Round((double)numSec.Value * 24);
+            j.Steps = (int)numSteps.Value;
+            j.Seed = (int)numSeed.Value;
+            j.VramBudget = numVram.Value > 0 ? ((int)numVram.Value).ToString() + "mb" : "auto";
+            j.OutputPath = Core.UniquePath(Core.MakeDefaultOutput(j.Mode, j.Mode == "image" ? ".png" : ".mp4"));
+            if (cboLora.SelectedIndex > 0) j.Lora = cboLora.SelectedItem.ToString();
+            return j;
+        }
+
+        void RunWorker(string exe, string modelsDir, string checkpoint, RenderJob job)
+        {
+            try
+            {
+                string lora = job.Lora.Length > 0 ? job.Lora + ":1.0:branch" : "";
+                // 模型或 LoRA 变了要重启 serve
+                if (!serve.IsRunning || serve.CurrentCheckpoint != checkpoint || serve.CurrentLora != lora)
+                {
+                    SetStatus("启动 tela serve（首次要加载 11 GB 权重，约 6~10 秒）…");
+                    serve.Start(exe, modelsDir, checkpoint, lora, AppInfo.DefaultPort, Log);
+                    if (!serve.WaitReady(120, Log)) { Finish(false, "tela serve 没起来，看日志"); return; }
+                }
+                else
+                {
+                    SetStatus("复用已就绪的 tela serve（KV 缓存生效）…");
+                }
+
+                // 参考图转 ASCII
+                List<string> refs = new List<string>();
+                foreach (string refPath in job.Refs)
+                {
+                    string note;
+                    string safe = Core.SafePath(refPath, out note);
+                    if (note.Length > 0) Log(note);
+                    refs.Add(safe);
+                }
+                string first = job.FirstFrame, last = job.LastFrame;
+                if (first.Length > 0) { string n1; first = Core.SafePath(first, out n1); if (n1.Length > 0) Log(n1); }
+                if (last.Length > 0) { string n2; last = Core.SafePath(last, out n2); if (n2.Length > 0) Log(n2); }
+
+                Dictionary<string, object> body = new Dictionary<string, object>();
+                body["prompt"] = job.Prompt;
+                body["size"] = job.Width + "x" + job.Height;
+                body["out"] = job.OutputPath;
+                if (job.Mode == "image")
+                {
+                    body["refs"] = refs.ToArray();
+                }
+                else
+                {
+                    if (job.Mode == "ref2va") body["refs"] = refs.ToArray();
+                    if (job.Mode == "fl2va") { body["first_frame"] = first; if (last.Length > 0) body["last_frame"] = last; }
+                    body["frames"] = job.Frames;
+                    body["steps"] = job.Steps;
+                }
+                if (job.Seed >= 0) body["seed"] = job.Seed;
+
+                string json = Core.ToJson(body);
+                if (cancelRequested) { Finish(false, "已取消（未提交）"); return; }
+                Log("请求：" + json.Length + " 字节");
+                SetStatus("已提交，等待 tela 返回（" + (job.Mode == "image" ? "静帧" : job.Frames + " 帧 / " + job.Steps + " 步") + "）…");
+
+                string resp = Core.HttpPostJson("http://127.0.0.1:" + serve.Port + "/render", json);
+                Dictionary<string, object> r = Core.ParseJson(resp);
+                if (r == null) { Finish(false, "tela 返回无法解析：" + resp.Substring(0, Math.Min(200, resp.Length))); return; }
+
+                long encode = Core.GetLong(r, "encode_ms"), dit = Core.GetLong(r, "dit_ms");
+                long decode = Core.GetLong(r, "decode_ms"), wall = Core.GetLong(r, "wall_ms");
+                bool cacheHit = r.ContainsKey("cache_hit") && r["cache_hit"] is bool && (bool)r["cache_hit"];
+                string outPath = Core.GetStr(r, "out", job.OutputPath);
+
+                Log(string.Format("完成：总 {0:0.0}s（编码 {1:0.0}s{5} · DiT {2:0.0}s · 解码 {3:0.0}s）",
+                    wall / 1000.0, encode / 1000.0, dit / 1000.0, decode / 1000.0, "", cacheHit ? "（缓存命中）" : ""));
+                Log("成片：" + outPath);
+                if (File.Exists(outPath))
+                {
+                    string dir = Path.GetDirectoryName(outPath);
+                    try { Process.Start("explorer.exe", "/select,\"" + outPath + "\""); } catch { }
+                }
+                Finish(true, "完成 → " + outPath);
+            }
+            catch (Exception ex)
+            {
+                string tail = serve.TailLog(12);
+                if (tail.Length > 0) Log("—— tela 日志尾部 ——" + Environment.NewLine + tail);
+                Finish(false, "失败：" + ex.Message);
+            }
+        }
+
+        void Finish(bool ok, string msg)
+        {
+            try
+            {
+                if (InvokeRequired) { BeginInvoke((Action)delegate { Finish(ok, msg); }); return; }
+                btnStart.Enabled = true;
+                btnCancel.Enabled = false;
+                bar.MarqueeAnimationSpeed = 0;
+                lblStatus.Text = msg;
+                lblStatus.ForeColor = ok ? Color.FromArgb(20, 110, 60) : Color.FromArgb(180, 40, 40);
+                Log(msg);
+            }
+            catch { }
+        }
+
+        void SetStatus(string s)
+        {
+            try
+            {
+                if (InvokeRequired) { BeginInvoke((Action)delegate { SetStatus(s); }); return; }
+                lblStatus.Text = s;
+                Log(s);
+            }
+            catch { }
+        }
+
+        // ---------------- 拉伸 ----------------
+
+        enum StretchMode { W, MoveX }
+
+        class StretchInfo { public Control c; public int w, x; public StretchMode m; }
+        readonly List<StretchInfo> stretches = new List<StretchInfo>();
+
+        void AddStretch(Control c, StretchMode m)
+        {
+            stretches.Add(new StretchInfo { c = c, w = c.Width, x = c.Left, m = m });
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            int dw = ClientSize.Width - 1020;
+            foreach (StretchInfo s in stretches)
+            {
+                try
+                {
+                    if (s.m == StretchMode.W) s.c.Width = s.w + dw;
+                    else s.c.Left = s.x + dw;
+                }
+                catch { }
+            }
+        }
+    }
+}
