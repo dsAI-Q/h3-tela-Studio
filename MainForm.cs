@@ -28,8 +28,10 @@ namespace TelaStudio
 
         // 参数
         NumericUpDown numW, numH, numSec, numSteps, numSeed, numVram;
-        ComboBox cboLora, cboCkpt;
+        NumericUpDown numCfg, numCrf;
+        ComboBox cboLora, cboCkpt, cboSampler, cboQuality;
         Label lblFps, lblLoraHint;
+        CheckBox chkAspectRef, chkAspectFL;
 
         // 输出与日志
         RichTextBox txtLog;
@@ -57,13 +59,16 @@ namespace TelaStudio
         public string AutoLast = "";
         public int AutoW, AutoH, AutoSecMilli, AutoSteps;
         public string AutoLora = "";
+        public string AutoSampler = "";
+        public double AutoCfg;
+        public int AutoCrf;
         public string AutoOut = "";
         public bool AutoRun;
 
         public MainForm()
         {
             Text = AppInfo.Title + " " + AppInfo.Version;
-            ClientSize = new Size(1020, 760);
+            ClientSize = new Size(1020, 840);
             MinimumSize = new Size(900, 680);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(245, 247, 247);
@@ -233,7 +238,7 @@ namespace TelaStudio
         void BuildTabs()
         {
             tabs = new TabControl();
-            tabs.SetBounds(12, 74, 996, 316);
+            tabs.SetBounds(12, 74, 996, 340);
             tabs.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             tabs.SelectedIndexChanged += delegate { SyncMode(); };
             Controls.Add(tabs);
@@ -290,6 +295,11 @@ namespace TelaStudio
             lblRefHint.SetBounds(12, 206, 660, 20);
             tabRef.Controls.Add(lblRefHint);
 
+            chkAspectRef = new CheckBox();
+            chkAspectRef.Text = "按首图宽高比（总像素不变，自动对齐 32）";
+            chkAspectRef.SetBounds(12, 240, 660, 24);
+            tabRef.Controls.Add(chkAspectRef);
+
             // FL2VA
             tabFL = new TabPage("首尾帧 FL2VA");
             tabFL.BackColor = Color.White;
@@ -331,6 +341,11 @@ namespace TelaStudio
             f4.Text = "首帧必填；只放首帧也可以跑（尾帧自由生成）";
             f4.ForeColor = Color.Gray; f4.SetBounds(12, 246, 660, 20);
             tabFL.Controls.Add(f4);
+
+            chkAspectFL = new CheckBox();
+            chkAspectFL.Text = "按首帧宽高比（总像素不变，自动对齐 32）";
+            chkAspectFL.SetBounds(12, 280, 660, 24);
+            tabFL.Controls.Add(chkAspectFL);
 
             // Image
             tabImg = new TabPage("静帧 Image");
@@ -380,7 +395,7 @@ namespace TelaStudio
         void BuildParams()
         {
             Panel p = new Panel();
-            p.SetBounds(12, 396, 996, 130);
+            p.SetBounds(12, 420, 996, 158);
             p.BackColor = Color.White;
             p.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(p);
@@ -443,15 +458,72 @@ namespace TelaStudio
             p.Controls.Add(btnPickModels);
 
             lblLoraHint = new Label();
-            lblLoraHint.Text = "INT4 模型用 :branch 挂 LoRA（界面自动处理）";
+            lblLoraHint.Text = "";
             lblLoraHint.ForeColor = Color.Gray;
             lblLoraHint.SetBounds(674, y + 34, 320, 20);
             p.Controls.Add(lblLoraHint);
 
+            // ---- 第 4 行：画质相关 ----
+            y = 112;
+            MkLabel(p, "采样器", 10, y);
+            cboSampler = new ComboBox();
+            cboSampler.SetBounds(80, y - 3, 110, 24);
+            cboSampler.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboSampler.Items.AddRange(new object[] { "lcm（少步快速）", "euler（质量更好）", "piflow（pi-H3）" });
+            cboSampler.SelectedIndex = 0;
+            p.Controls.Add(cboSampler);
+
+            MkLabel(p, "CFG", 210, y);
+            numCfg = MkNum(p, 250, y - 3, 60, 1m, 20m, 0.5m, 1m);
+            numCfg.DecimalPlaces = 1;
+
+            MkLabel(p, "画质CRF", 330, y);
+            numCrf = MkNum(p, 400, y - 3, 55, 0, 51, 1, 16);
+
+            MkLabel(p, "质量档", 478, y);
+            cboQuality = new ComboBox();
+            cboQuality.SetBounds(536, y - 3, 220, 24);
+            cboQuality.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboQuality.Items.AddRange(new object[] {
+                "自定义",
+                "快速（lcm 5 步，约 10 秒）",
+                "标准（euler 12 步 + CFG 3，约 40 秒）",
+                "高质量（euler 20 步 + CFG 3，约 75 秒）"
+            });
+            cboQuality.SelectedIndex = 0;
+            cboQuality.SelectedIndexChanged += delegate { ApplyQualityPreset(); };
+            p.Controls.Add(cboQuality);
+
+            Label qh = new Label();
+            qh.Text = "有重影 → 用「质量档」";
+            qh.ForeColor = Color.Gray;
+            qh.SetBounds(772, y, 200, 20);
+            p.Controls.Add(qh);
+
             AddStretch(p, StretchMode.W);
             AddStretch(cboLora, StretchMode.W);
             AddStretch(txtModels, StretchMode.W);
-            AddStretch(lblLoraHint, StretchMode.W);
+            AddStretch(btnPickModels, StretchMode.MoveX);
+            AddStretch(lblLoraHint, StretchMode.MoveX);
+            AddStretch(cboQuality, StretchMode.W);
+        }
+
+        /// <summary>选「质量档」自动套采样器/步数/CFG。</summary>
+        void ApplyQualityPreset()
+        {
+            int i = cboQuality.SelectedIndex;
+            if (i <= 0) return;
+            if (i == 1) { cboSampler.SelectedIndex = 0; numSteps.Value = 5; numCfg.Value = 1.0m; numCrf.Value = 18; }
+            else if (i == 2) { cboSampler.SelectedIndex = 1; numSteps.Value = 12; numCfg.Value = 3.0m; numCrf.Value = 14; }
+            else { cboSampler.SelectedIndex = 1; numSteps.Value = 20; numCfg.Value = 3.0m; numCrf.Value = 12; }
+            RefreshLoraHint();
+        }
+
+        string SamplerName()
+        {
+            if (cboSampler.SelectedIndex == 1) return "euler";
+            if (cboSampler.SelectedIndex == 2) return "piflow";
+            return "lcm";
         }
 
         Label MkLabel(Control parent, string text, int x, int y)
@@ -485,9 +557,7 @@ namespace TelaStudio
         {
             if (lblLoraHint == null) return;
             string s = cboLora.SelectedIndex <= 0 ? "" : cboLora.SelectedItem.ToString();
-            lblLoraHint.Text = s.Length == 0
-                ? "不挂 LoRA"
-                : "将用 :branch 挂载（INT4 不能 :fold）";
+            lblLoraHint.Text = s.Length == 0 ? "" : ":branch 挂载（自动）";
         }
 
         // ---------------- 日志 ----------------
@@ -495,7 +565,7 @@ namespace TelaStudio
         void BuildLog()
         {
             txtLog = new RichTextBox();
-            txtLog.SetBounds(12, 534, 996, 150);
+            txtLog.SetBounds(12, 586, 996, 168);
             txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
             txtLog.ReadOnly = true;
             txtLog.BackColor = Color.FromArgb(18, 24, 26);
@@ -506,8 +576,8 @@ namespace TelaStudio
             Controls.Add(txtLog);
 
             // 两张二维码压在日志框右侧（不单独加框）
-            picQr1 = MakeQrPicture("qr_group.png", "qr_group.png", 836, 540, 76, 78);
-            picQr2 = MakeQrPicture("qr_comfy.png", "qr_comfy.png", 922, 544, 74, 74);
+            picQr1 = MakeQrPicture("qr_group.png", "qr_group.png", 798, 592, 98, 98);
+            picQr2 = MakeQrPicture("qr_comfy.png", "qr_comfy.png", 904, 592, 96, 96);
         }
 
         PictureBox MakeQrPicture(string resName, string fileName, int x, int y, int w, int h)
@@ -558,17 +628,18 @@ namespace TelaStudio
             sb.Append(@"{\cf2\ul ").Append(RtfText(url)).Append(@"}\ul0\cf0\par ");
         }
 
-        /// <summary>日志框里那张品牌名片（文字可复制、链接可点、右侧两张二维码）。</summary>
+        /// <summary>日志框里那张品牌名片（白字、可复制、链接可点、右侧两张二维码）。</summary>
         string BuildAdRtf()
         {
             StringBuilder sb = new StringBuilder();
-            int fs = 14, fsT = 16, fsB = 18, sl = 200;
+            int fs = 16, fsT = 18, fsB = 22, sl = 215;
             string sls = @"\sl-" + sl + @"\slmult0";
             sb.Append(@"{\rtf1\ansi\ansicpg936\deff0");
             sb.Append(@"{\fonttbl{\f0\fnil\fcharset134 Microsoft YaHei UI;}}");
-            sb.Append(@"{\colortbl;\red38\green52\blue60;\red0\green90\blue186;\red176\green32\blue32;\red110\green120\blue120;}");
+            // 1=白（正文） 2=亮蓝（链接） 3=浅青（末行） 4=灰
+            sb.Append(@"{\colortbl;\red240\green248\blue248;\red90\green180\blue255;\red150\green220\blue220;\red170\green200\blue200;}");
             sb.Append(@"\viewkind4\uc1\pard\f0\fs" + fsT + " ");
-            sb.Append(@"\b\fs" + fsB + @" 大圣Ai学习基地\b0\fs" + fsT + @"\cf1  · 大圣Ai自习室\cf0\par ");
+            sb.Append(@"\b\fs" + fsB + @"\cf1 大圣Ai学习基地\b0\fs" + fsT + @"\cf3  · 大圣Ai自习室\cf0\par ");
             AddAdLinkLine(sb, "大圣Ai-BLOG：", "https://dashengai.pages.dev/", fs, sls);
             AddAdLinkLine(sb, "油管频道：", "https://youtu.be/p0uEXwDDAeI", fs, sls);
             AddAdLinkLine(sb, "UP主B站：", "https://space.bilibili.com/2083795366", fs, sls);
@@ -649,7 +720,7 @@ namespace TelaStudio
         void BuildFooter()
         {
             Panel f = new Panel();
-            f.SetBounds(0, 690, ClientSize.Width, 70);
+            f.SetBounds(0, 760, ClientSize.Width, 70);
             f.BackColor = Color.FromArgb(235, 240, 240);
             f.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(f);
@@ -807,6 +878,11 @@ namespace TelaStudio
                 if (AutoH > 0) numH.Value = AutoH;
                 if (AutoSecMilli > 0) numSec.Value = AutoSecMilli / 1000m;
                 if (AutoSteps > 0) numSteps.Value = AutoSteps;
+                if (AutoSampler == "euler") cboSampler.SelectedIndex = 1;
+                else if (AutoSampler == "piflow") cboSampler.SelectedIndex = 2;
+                else if (AutoSampler == "lcm") cboSampler.SelectedIndex = 0;
+                if (AutoCfg > 0) numCfg.Value = (decimal)AutoCfg;
+                if (AutoCrf > 0) numCrf.Value = AutoCrf;
                 if (AutoLora.Length > 0)
                 {
                     for (int i = 0; i < cboLora.Items.Count; i++)
@@ -840,6 +916,36 @@ namespace TelaStudio
                 if (mode == "image" && s.IndexOf("image", StringComparison.OrdinalIgnoreCase) >= 0) return s;
             }
             return sel;
+        }
+
+        /// <summary>
+        /// 按参考图宽高比算目标尺寸：保持 baseW×baseH 的总像素量，比例跟图走，宽高对齐 32。
+        /// </summary>
+        bool ApplyAspect(string imagePath, int baseW, int baseH, out int w, out int h)
+        {
+            w = baseW; h = baseH;
+            try
+            {
+                using (Image img = Image.FromFile(imagePath))
+                {
+                    double ar = (double)img.Width / img.Height;
+                    int area = baseW * baseH;
+                    int nw = (int)Math.Round(Math.Sqrt(area * ar));
+                    int nh = (int)Math.Round(area / (double)nw);
+                    w = Snap32(nw);
+                    h = Snap32(nh);
+                    if (w < 64) w = 64;
+                    if (h < 64) h = 64;
+                }
+                return true;
+            }
+            catch { return false; }
+        }
+
+        static int Snap32(int v)
+        {
+            int r = (int)Math.Round(v / 32.0) * 32;
+            return r < 32 ? 32 : r;
         }
 
         void StartJob()
@@ -888,8 +994,25 @@ namespace TelaStudio
             }
             j.Width = (int)numW.Value;
             j.Height = (int)numH.Value;
+
+            // 按首图比例：保持总像素量，宽高各对齐 32
+            if (j.Mode == "ref2va" && chkAspectRef.Checked && j.Refs.Count > 0)
+            {
+                int w, h;
+                if (ApplyAspect(j.Refs[0], j.Width, j.Height, out w, out h))
+                { j.Width = w; j.Height = h; numW.Value = w; numH.Value = h; }
+            }
+            else if (j.Mode == "fl2va" && chkAspectFL.Checked && j.FirstFrame.Length > 0)
+            {
+                int w, h;
+                if (ApplyAspect(j.FirstFrame, j.Width, j.Height, out w, out h))
+                { j.Width = w; j.Height = h; numW.Value = w; numH.Value = h; }
+            }
             j.Frames = (int)Math.Round((double)numSec.Value * 24);
             j.Steps = (int)numSteps.Value;
+            j.Sampler = SamplerName();
+            j.Cfg = (double)numCfg.Value;
+            j.Crf = (int)numCrf.Value;
             j.Seed = (int)numSeed.Value;
             j.VramBudget = numVram.Value > 0 ? ((int)numVram.Value).ToString() + "mb" : "auto";
             j.OutputPath = AutoOut.Length > 0
@@ -946,6 +1069,9 @@ namespace TelaStudio
                     body["frames"] = job.Frames;
                     body["steps"] = job.Steps;
                 }
+                body["sampler"] = job.Sampler;
+                body["cfg"] = job.Cfg;
+                body["crf"] = job.Crf;
                 if (job.Seed >= 0) body["seed"] = job.Seed;
 
                 string json = Core.ToJson(body);
