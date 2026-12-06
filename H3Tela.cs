@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.3.3";
+        public const string Version = "0.3.4";
         public const string Title = "大圣Ai · tela-Studio";
         public const string DefaultPort = "8765";
 
@@ -281,7 +281,39 @@ namespace TelaStudio
             return Convert.ToString(d[key], CultureInfo.InvariantCulture);
         }
 
-        /// <summary>取嵌套对象（JSON 里的 {"tela": {...}}）。</summary>
+        /// <summary>
+        /// 从 tela 的返回里取出人能看的错误文字。
+        /// 注意 job 的 error 字段是**对象**（{"code":500,"message":"...","type":"..."}），
+        /// 直接 ToString 会变成 "System.Collections.Generic.Dictionary`2[...]"（踩过）。
+        /// </summary>
+        public static string ErrorText(Dictionary<string, object> d)
+        {
+            if (d == null || !d.ContainsKey("error") || d["error"] == null) return "";
+            object e = d["error"];
+            string s = e as string;
+            if (s != null) return s.Trim();
+            Dictionary<string, object> obj = e as Dictionary<string, object>;
+            if (obj != null)
+            {
+                string msg = GetStr(obj, "message");
+                string code = GetStr(obj, "code");
+                string type = GetStr(obj, "type");
+                if (msg.Length > 0) return (code.Length > 0 ? "(" + code + ") " : "") + msg;
+                if (type.Length > 0) return type;
+                return "";
+            }
+            return Convert.ToString(e, CultureInfo.InvariantCulture).Trim();
+        }
+
+        /// <summary>错误里出现这些词，基本就是显存/内存撑不住。</summary>
+        public static bool LooksLikeOom(string msg)
+        {
+            if (string.IsNullOrEmpty(msg)) return false;
+            string m = msg.ToLowerInvariant();
+            return m.IndexOf("out of memory") >= 0 || m.IndexOf("oom") >= 0
+                || m.IndexOf("cuda error") >= 0 || m.IndexOf("alloc") >= 0
+                || msg.IndexOf("显存") >= 0 || msg.IndexOf("内存") >= 0;
+        }
         public static Dictionary<string, object> Sub(Dictionary<string, object> d, string key)
         {
             if (d == null || !d.ContainsKey(key)) return null;
@@ -686,8 +718,9 @@ namespace TelaStudio
         {
             long avail = AvailPhysMB(), total = TotalPhysMB();
             if (total <= 0) return 0;
-            long lim = (avail > 0 ? avail : total) - 4096;
-            long cap = total - 4096;
+            // 给系统留 6 GB（跑 5 秒长片时实测过只剩 4 MB 的情况，4 GB 不够）
+            long lim = (avail > 0 ? avail : total) - 6144;
+            long cap = total - 6144;
             if (lim > cap) lim = cap;
             // 再套一层 tela 自己的默认（总内存的一半），取小的那个：
             // 内存宽裕时等于官方默认（不改变性能），吃紧时才收紧
