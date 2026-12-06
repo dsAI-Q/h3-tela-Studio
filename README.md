@@ -65,9 +65,21 @@ mklink /J "E:\h3-tela\models\vae" "E:\ComfyUI\...\models\vae"
 |---|---|---|
 | 多模态参考 Ref2VA | `minimax-h3-ref2va-int4` | 最多 **9 张参考图** + **3 段参考视频** + **3 段参考音频** |
 | 首尾帧 FL2VA | `minimax-h3-fl2va-int4` | 首帧必填；尾帧可空（空了自由收尾） |
-| 静帧 Image | `minimax-h3-image-int4` | 单张静帧 |
+| **AI 生图** | `minimax-h3-image-int4` 或 `ref2va` | 文生图（只给提示词）/ 图像编辑（给参考图 + 提示词） |
 
 切换模式时工具会**自动重启对应的 tela serve**（一个 serve 只服务一个 checkpoint）。
+
+**参数会跟着模式变**：AI 生图页没有「时长」参数（静帧没有帧数概念），
+Ref2VA 和 FL2VA 各有自己的宽高比复选框。
+
+### 一键下载
+
+底部「下载…」按钮：
+
+- **① 下载 tela 程序**（约 595 MB）：从 GitHub 下 `tela-windows-x86_64.zip`，解压到安装目录\tela
+- **② 下载模型**（约 36 GB）：三个 INT4 checkpoint + 2D Image VAE，自动断点续传
+
+装好之后整个目录拷到别的电脑就能用，不用再配环境。
 
 ### 多模态参考怎么用
 
