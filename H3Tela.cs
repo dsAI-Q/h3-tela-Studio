@@ -1,4 +1,4 @@
-// H3Tela.cs - 核心：tela 进程管理、HTTP 调用、路径与资源工具
+﻿// H3Tela.cs - 核心：tela 进程管理、HTTP 调用、路径与资源工具
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.3.9";
+        public const string Version = "0.4.0";
         public const string Title = "大圣Ai · tela-Studio";
         public const string DefaultPort = "8765";
 
