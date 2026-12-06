@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.3.0";
+        public const string Version = "0.3.1";
         public const string Title = "大圣Ai · tela-Studio";
         public const string DefaultPort = "8765";
 
@@ -151,6 +151,7 @@ namespace TelaStudio
         public string OutputPath = "";
         public string Checkpoint = "";          // 空 = 按模式默认
         public string VramBudget = "";          // 空 = auto
+        public int RamLimitMb = 0;              // >0 = 给 tela 的常驻内存上限
         public string RefCache = "";            // "" | auto | dna | dna:0,3
         public double KeyUntil = -1;            // Viggle 锁定帧保持到（<0 = 不发）
         public List<string> Options = new List<string>();   // 引擎级参数：canvas/mask/denoise/facefix/refmod…
@@ -458,6 +459,24 @@ namespace TelaStudio
             return spec;
         }
 
+        /// <summary>
+        /// 宽高比 + 百万像素 → 宽高（宽高各对齐 multiple，默认 32）。
+        /// 和 ComfyUI 的分辨率选择器一个思路：锚定比例和总像素量，而不是手写两个数。
+        /// </summary>
+        public static void ResolutionFor(double aspectW, double aspectH, double megapixels, int multiple, out int w, out int h)
+        {
+            w = 832; h = 480;
+            if (aspectW <= 0 || aspectH <= 0 || megapixels <= 0) return;
+            if (multiple <= 0) multiple = 32;
+            double px = megapixels * 1000000.0;
+            double scale = Math.Sqrt(px / (aspectW * aspectH));
+            int wi = (int)Math.Round(aspectW * scale / multiple) * multiple;
+            int hi = (int)Math.Round(aspectH * scale / multiple) * multiple;
+            wi = Math.Max(multiple, Math.Min(4096, wi));
+            hi = Math.Max(multiple, Math.Min(4096, hi));
+            w = wi; h = hi;
+        }
+
         /// <summary>tela 的视频帧数只认 17k+5（22/39/56/73/124/209…）。给少了它会自己往上凑，
         /// 结果就是「填 1 秒实际出 1.63 秒」，所以这里先对齐，界面显示真实时长。
         /// </summary>
@@ -636,6 +655,26 @@ namespace TelaStudio
                 return (long)(m.ullTotalPhys / (1024 * 1024));
             }
             catch { return -1; }
+        }
+
+        /// <summary>
+        /// 给 tela 的常驻内存上限（H3_HOST_PIN_LIMIT_MB）：可用内存 − 4 GB，下限 2 GB。
+        /// 让 tela 宁可走 mmap 分页，也别把整机内存吃光。
+        /// </summary>
+        public static int AutoRamLimitMb()
+        {
+            long avail = AvailPhysMB(), total = TotalPhysMB();
+            if (total <= 0) return 0;
+            long lim = (avail > 0 ? avail : total) - 4096;
+            long cap = total - 4096;
+            if (lim > cap) lim = cap;
+            // 再套一层 tela 自己的默认（总内存的一半），取小的那个：
+            // 内存宽裕时等于官方默认（不改变性能），吃紧时才收紧
+            long half = total / 2;
+            if (lim > half) lim = half;
+            if (lim < 2048) lim = 2048;
+            if (lim > 262144) lim = 262144;
+            return (int)lim;
         }
 
         /// <summary>用 nvidia-smi 读显存，返回 (freeMB, totalMB)；失败 (-1,-1)。</summary>
