@@ -781,7 +781,7 @@ namespace TelaStudio
             tabInpaint.Controls.Add(txtPromptInp);
 
             Label c5 = new Label();
-            c5.Text = "说明：输出尺寸＝底图尺寸（宽高对齐 32）。加帽子/发饰时框要往头顶上方留空间，强度 0.85 + 高质量档。";
+            c5.Text = "说明：尺寸按底图（宽高对齐 32）。默认参数已按「加物体」调好（强度 0.85 / 高质量 / 差分扩散）；框要往头顶上方多留空间。";
             c5.ForeColor = Color.Gray;
             c5.SetBounds(12, 322, 996, 20);
             tabInpaint.Controls.Add(c5);
@@ -1905,7 +1905,65 @@ namespace TelaStudio
             if (numMP != null) numMP.Visible = !inpaint;
             UpdateSizeLabel();
 
+            // 局部重绘有自己的一套默认参数（实测出来的：0.85 + 高质量 + 差分扩散）。
+            // 切进这一页套用，切走时把别的页原来的参数还原——所以不会污染视频页。
+            if (cboQuality != null && numSteps != null && numCfg != null)
+            {
+                if (inpaint) EnterInpaintPreset();
+                else LeaveInpaintPreset();
+            }
+
             SyncCheckpointToMode();
+        }
+
+        // 局部重绘页自己的参数（进来套用、出去还原；用户在页内改过也会记住）
+        bool inpaintApplied;
+        int extQuality, extSampler, extSteps, extCrf;
+        decimal extCfg = 3.0m;
+        int inpQuality = 3, inpSampler = 1, inpSteps = 20, inpCrf = 12;
+        decimal inpCfg = 3.0m, inpDenoise = 0.85m;
+        bool inpDiff = true;
+
+        void EnterInpaintPreset()
+        {
+            if (inpaintApplied) return;
+            // 先把别的页签当前的参数存起来
+            extQuality = cboQuality.SelectedIndex;
+            extSampler = cboSampler.SelectedIndex;
+            extSteps = (int)numSteps.Value;
+            extCfg = numCfg.Value;
+            extCrf = (int)numCrf.Value;
+            inpaintApplied = true;
+
+            // 套用局部重绘的一套：高质量档会顺带把采样器/步数/CFG/CRF 设好
+            cboQuality.SelectedIndex = Math.Max(0, Math.Min(3, inpQuality));
+            cboSampler.SelectedIndex = Math.Max(0, Math.Min(2, inpSampler));
+            numSteps.Value = Math.Max(numSteps.Minimum, Math.Min(numSteps.Maximum, inpSteps));
+            numCfg.Value = Math.Max(numCfg.Minimum, Math.Min(numCfg.Maximum, inpCfg));
+            numCrf.Value = Math.Max(numCrf.Minimum, Math.Min(numCrf.Maximum, inpCrf));
+            numDenoise.Value = Math.Max(numDenoise.Minimum, Math.Min(numDenoise.Maximum, inpDenoise));
+            chkDiffDiff.Checked = inpDiff;
+        }
+
+        void LeaveInpaintPreset()
+        {
+            if (!inpaintApplied) return;
+            // 记住用户在这一页调过的值，下次进来还用他的
+            inpQuality = cboQuality.SelectedIndex;
+            inpSampler = cboSampler.SelectedIndex;
+            inpSteps = (int)numSteps.Value;
+            inpCfg = numCfg.Value;
+            inpCrf = (int)numCrf.Value;
+            inpDenoise = numDenoise.Value;
+            inpDiff = chkDiffDiff.Checked;
+            inpaintApplied = false;
+
+            // 还原别的页签本来的参数
+            cboQuality.SelectedIndex = Math.Max(0, Math.Min(cboQuality.Items.Count - 1, extQuality));
+            cboSampler.SelectedIndex = Math.Max(0, Math.Min(2, extSampler));
+            numSteps.Value = Math.Max(numSteps.Minimum, Math.Min(numSteps.Maximum, extSteps));
+            numCfg.Value = Math.Max(numCfg.Minimum, Math.Min(numCfg.Maximum, extCfg));
+            numCrf.Value = Math.Max(numCrf.Minimum, Math.Min(numCrf.Maximum, extCrf));
         }
 
         /// <summary>
@@ -1939,6 +1997,15 @@ namespace TelaStudio
                 case "board": tabs.SelectedIndex = 5; break;
             }
             SyncMode();
+        }
+
+        /// <summary>给 --print-preset 用：把当前这几项参数打成一行，方便回归验证。</summary>
+        public string DiagPreset()
+        {
+            return string.Format("quality={0} sampler={1} steps={2} cfg={3} crf={4} denoise={5} diff={6}",
+                cboQuality.SelectedIndex, cboSampler.SelectedIndex, (int)numSteps.Value,
+                numCfg.Value.ToString("0.0"), (int)numCrf.Value,
+                numDenoise.Value.ToString("0.00"), chkDiffDiff.Checked);
         }
 
         /// <summary>给 --auto-run 用：直接设程序路径。</summary>
