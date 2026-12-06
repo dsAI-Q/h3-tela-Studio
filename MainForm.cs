@@ -58,9 +58,9 @@ namespace TelaStudio
         // 参数
         NumericUpDown numW, numH, numSec, numSteps, numSeed, numVram;
         NumericUpDown numCfg, numCrf;
-        ComboBox cboLora, cboCkpt, cboSampler, cboQuality, cboRefCache;
-        NumericUpDown numKeyUntil;
-        Label lblFps, lblLoraHint, lblSec;
+        ComboBox cboLora, cboCkpt, cboSampler, cboQuality, cboRefCache, cboAspect;
+        NumericUpDown numMP, numKeyUntil, numRamLimit;
+        Label lblFps, lblLoraHint, lblSec, lblSize;
         CheckBox chkAspectRef, chkAspectFL, chkWide;
         NumericUpDown numWinFrames, numWinOverlap;
         ComboBox cboWinBlend;
@@ -104,6 +104,9 @@ namespace TelaStudio
         public bool AutoFaceFix, AutoDiffDiff;
         public string AutoRefMod = "";
         public string AutoShotsFile = "";
+        // 宽高比 + 百万像素（更直观的分辨率写法）
+        public string AutoAspect = "";
+        public double AutoMP = 0;
 
         public MainForm()
         {
@@ -1184,16 +1187,46 @@ namespace TelaStudio
             p.BorderStyle = BorderStyle.FixedSingle;
 
             int y = 10;
-            MkLabel(p, "分辨率", 10, y);
-            numW = MkNum(p, 70, y - 3, 70, 64, 2048, 32, 832);
-            Label x = new Label(); x.Text = "×"; x.SetBounds(144, y, 16, 20); p.Controls.Add(x);
-            numH = MkNum(p, 162, y - 3, 70, 64, 2048, 32, 480);
+            // 分辨率 = 宽高比 + 百万像素（对齐 32）。numW/numH 内部照旧，算出来的值写进去。
+            MkLabel(p, "宽高比", 10, y);
+            cboAspect = new ComboBox();
+            cboAspect.SetBounds(64, y - 3, 132, 24);
+            cboAspect.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboAspect.Items.AddRange(new object[]
+            {
+                "1:1 方形",
+                "16:9 横屏宽", "9:16 竖屏手机",
+                "4:3 横屏标准", "3:4 竖屏标准",
+                "3:2 横屏照片", "2:3 竖屏照片",
+                "21:9 超宽", "9:21 超竖",
+                "5:4 横屏", "4:5 竖屏",
+            });
+            cboAspect.SelectedIndex = 1;                 // 16:9
+            cboAspect.SelectedIndexChanged += delegate { ApplyAspectChoice(); };
+            p.Controls.Add(cboAspect);
 
-            lblSec = MkLabel(p, "时长(秒)", 250, y);
-            numSec = MkNum(p, 316, y - 3, 70, 0.25m, 40m, 0.25m, 2m);
+            MkLabel(p, "百万像素", 202, y);
+            numMP = MkNum(p, 268, y - 3, 64, 0.10m, 4.00m, 0.05m, 0.40m);
+            numMP.DecimalPlaces = 2;
+            numMP.ValueChanged += delegate { ApplyAspectChoice(); };
+            ToolTip tipMP = new ToolTip();
+            tipMP.SetToolTip(numMP, "总像素量。0.4 MP 就是 832×480；0.6 MP 更清晰也慢一些");
+
+            numW = MkNum(p, 1000, y - 3, 70, 64, 4096, 32, 832);   // 隐藏，只做内部值
+            numW.Visible = false;
+            numH = MkNum(p, 1080, y - 3, 70, 64, 4096, 32, 480);
+            numH.Visible = false;
+
+            lblSize = new Label();
+            lblSize.SetBounds(336, y, 116, 20);
+            lblSize.ForeColor = Color.FromArgb(20, 110, 60);
+            p.Controls.Add(lblSize);
+
+            lblSec = MkLabel(p, "时长(秒)", 458, y);
+            numSec = MkNum(p, 520, y - 3, 64, 0.25m, 40m, 0.25m, 2m);
             numSec.DecimalPlaces = 2;
             lblFps = new Label();
-            lblFps.SetBounds(392, y, 150, 20);
+            lblFps.SetBounds(588, y, 116, 20);
             lblFps.ForeColor = Color.Gray;
             p.Controls.Add(lblFps);
             ToolTip tipFps = new ToolTip();
@@ -1202,14 +1235,12 @@ namespace TelaStudio
             numSec.ValueChanged += delegate { RefreshFps(); };
             RefreshFps();
 
-            MkLabel(p, "步数", 550, y);
-            numSteps = MkNum(p, 592, y - 3, 60, 1, 50, 1, 5);
+            MkLabel(p, "步数", 712, y);
+            numSteps = MkNum(p, 754, y - 3, 58, 1, 50, 1, 5);
 
-            MkLabel(p, "种子", 664, y);
-            numSeed = MkNum(p, 706, y - 3, 70, -1, 2147483647, 1, -1);
-
-            MkLabel(p, "显存预算", 790, y);
-            numVram = MkNum(p, 860, y - 3, 70, 0, 96000, 512, 0);
+            MkLabel(p, "种子", 820, y);
+            numSeed = MkNum(p, 862, y - 3, 68, -1, 2147483647, 1, -1);
+            ApplyAspectChoice();
 
             y = 44;
             MkLabel(p, "模型", 10, y);
@@ -1285,20 +1316,40 @@ namespace TelaStudio
             qh.SetBounds(662, y, 200, 20);
             p.Controls.Add(qh);
 
-            // ---- 第 5 行：参考缓存（DnA，Ref2VA 反复用同一张参考图时提速）----
+            // ---- 第 5 行：参考缓存 + 显存/内存预算 ----
             MkLabel(p, "参考缓存", 10, 154);
             cboRefCache = new ComboBox();
-            cboRefCache.SetBounds(80, 151, 150, 24);
+            cboRefCache.SetBounds(76, 151, 120, 24);
             cboRefCache.DropDownStyle = ComboBoxStyle.DropDownList;
-            cboRefCache.Items.AddRange(new object[] { "关闭", "auto（自动判断）", "dna", "dna:0,3" });
+            cboRefCache.Items.AddRange(new object[] { "关闭", "auto", "dna", "dna:0,3" });
             cboRefCache.SelectedIndex = 0;
             p.Controls.Add(cboRefCache);
 
             Label rcHint = new Label();
-            rcHint.Text = "DnA：同一批参考图连续生成时省掉重复编码（第一次略慢）；要 tela 0.4.24 以上";
+            rcHint.Text = "DnA：同批图复用编码，更快";
             rcHint.ForeColor = Color.Gray;
-            rcHint.SetBounds(240, 154, 620, 20);
+            rcHint.SetBounds(202, 154, 270, 20);
             p.Controls.Add(rcHint);
+
+            MkLabel(p, "显存预算", 478, 154);
+            numVram = MkNum(p, 544, 151, 64, 0, 96000, 512, 0);
+            Label vh = new Label();
+            vh.Text = "MB · 0=自动";
+            vh.ForeColor = Color.Gray;
+            vh.SetBounds(612, 154, 90, 20);
+            p.Controls.Add(vh);
+
+            MkLabel(p, "内存上限", 706, 154);
+            numRamLimit = MkNum(p, 772, 151, 64, 0, 256000, 1024, 0);
+            Label rh = new Label();
+            rh.Text = "MB · 0=自动";
+            rh.ForeColor = Color.Gray;
+            rh.SetBounds(840, 154, 90, 20);
+            p.Controls.Add(rh);
+
+            ToolTip tipMem = new ToolTip();
+            tipMem.SetToolTip(numVram, "tela 能用多少显存。0=自动（按当前空闲显存算，并留 1 GB 给桌面）");
+            tipMem.SetToolTip(numRamLimit, "tela 最多常驻多少内存（H3_HOST_PIN_LIMIT_MB）。0=自动（总内存 − 4 GB，按可用内存动态算）");
 
             // ---- 第 6 行：长视频窗口化 ----
             chkWide = new CheckBox();
@@ -1369,6 +1420,50 @@ namespace TelaStudio
             n.Minimum = min; n.Maximum = max; n.Increment = step; n.Value = val;
             parent.Controls.Add(n);
             return n;
+        }
+
+        /// <summary>宽高比 + 百万像素 → 宽高（对齐 32），和 ComfyUI 的分辨率选择器一个思路。</summary>
+        /// <summary>
+        /// 显存预算：填 0 = 自动。自动 = 总显存 − 1 GB（留给桌面），最低 6 GB。
+        /// 这样不会一上来就把显存占满，桌面还能动。
+        /// </summary>
+        string AutoVramBudget()
+        {
+            long freeMb, totalMb;
+            Core.GpuMemory(out freeMb, out totalMb);
+            if (totalMb <= 0) return "auto";           // 读不到就让 tela 自己规划
+            long budget = totalMb - 1024;
+            if (budget < 6144) budget = 6144;
+            if (budget > totalMb) budget = totalMb;
+            return budget + "mb";
+        }
+
+        void ApplyAspectChoice()
+        {
+            if (cboAspect == null || numMP == null || numW == null || numH == null) return;
+            int[][] ratios = new int[][]
+            {
+                new int[]{1,1},
+                new int[]{16,9}, new int[]{9,16},
+                new int[]{4,3},  new int[]{3,4},
+                new int[]{3,2},  new int[]{2,3},
+                new int[]{21,9}, new int[]{9,21},
+                new int[]{5,4},  new int[]{4,5},
+            };
+            int idx = cboAspect.SelectedIndex;
+            if (idx < 0 || idx >= ratios.Length) idx = 1;
+            int w, h;
+            Core.ResolutionFor(ratios[idx][0], ratios[idx][1], (double)numMP.Value, 32, out w, out h);
+            numW.Value = w;
+            numH.Value = h;
+            UpdateSizeLabel();
+        }
+
+        void UpdateSizeLabel()
+        {
+            if (lblSize == null || numW == null || numH == null) return;
+            int w = (int)numW.Value, h = (int)numH.Value;
+            lblSize.Text = "= " + w + " × " + h + "（" + ((w * h) / 1000000.0).ToString("0.00") + " MP）";
         }
 
         void RefreshFps()
@@ -1631,15 +1726,51 @@ namespace TelaStudio
             AddStretch(lblMem, StretchMode.MoveX);
         }
 
+        // 资源采样：放到后台线程读（nvidia-smi 在满载时可能要几百毫秒，不能卡界面）
+        long memAvailMb = -1, memTotalMb = -1, vramFreeMb = -1, vramTotalMb = -1;
+        DateTime lastSample = DateTime.MinValue;
+        volatile bool sampling;
+        bool warnedLowMem;
+
+        void SampleResourcesAsync()
+        {
+            if (sampling) return;
+            sampling = true;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    long a = Core.AvailPhysMB();
+                    long t = Core.TotalPhysMB();
+                    long f, tt;
+                    Core.GpuMemory(out f, out tt);
+                    memAvailMb = a; memTotalMb = t; vramFreeMb = f; vramTotalMb = tt;
+                    lastSample = DateTime.Now;
+                }
+                catch { }
+                sampling = false;
+            });
+        }
+
         void UpdateTimer()
         {
-            long avail = Core.AvailPhysMB();
-            long total = Core.TotalPhysMB();
-            long gf, gt;
-            Core.GpuMemory(out gf, out gt);
-            string mem = "内存 " + (avail < 0 ? "—" : (avail / 1024) + "/" + (total / 1024) + " GB");
-            if (gt > 0) mem += " · 显存 " + (gf / 1024) + "/" + (gt / 1024) + " GB";
+            // 每 2 秒采一次，界面只读缓存值
+            if ((DateTime.Now - lastSample).TotalMilliseconds > 1800) SampleResourcesAsync();
+
+            string mem = "内存 " + (memAvailMb < 0 ? "—"
+                : (memAvailMb / 1024.0).ToString("0.0") + "/" + (memTotalMb / 1024.0).ToString("0.0") + " GB");
+            if (vramTotalMb > 0)
+                mem += " · 显存 " + (vramTotalMb <= 0 ? "—"
+                    : (vramFreeMb / 1024.0).ToString("0.0") + "/" + (vramTotalMb / 1024.0).ToString("0.0") + " GB");
             lblMem.Text = mem;
+
+            // 运行中内存吃紧只提醒一次，绝不自动杀任务
+            if (worker != null && worker.IsAlive && !warnedLowMem && memAvailMb > 0 && memAvailMb < 1024)
+            {
+                warnedLowMem = true;
+                Log("警告：可用内存只剩 " + memAvailMb + " MB。工具不会自动停你的任务，"
+                    + "但整机会变卡——要不要停由你决定（建议先别再开浏览器/别的程序）。");
+            }
 
             if (worker != null && worker.IsAlive)
                 lblTimer.Text = ((DateTime.Now - runStart).ToString(@"mm\:ss"));
@@ -1769,6 +1900,16 @@ namespace TelaStudio
 
                 if (AutoW > 0) numW.Value = AutoW;
                 if (AutoH > 0) numH.Value = AutoH;
+                // --aspect / --mp 走新的分辨率选择器（比 --w/--h 直观）
+                if (AutoAspect.Length > 0)
+                {
+                    for (int i = 0; i < cboAspect.Items.Count; i++)
+                        if (cboAspect.Items[i].ToString().StartsWith(AutoAspect))
+                        { cboAspect.SelectedIndex = i; break; }
+                }
+                if (AutoMP > 0) numMP.Value = (decimal)Math.Max(0.10, Math.Min(4.00, AutoMP));
+                if (AutoAspect.Length > 0 || AutoMP > 0) ApplyAspectChoice();
+                else UpdateSizeLabel();
                 if (AutoSecMilli > 0) numSec.Value = AutoSecMilli / 1000m;
                 if (AutoSteps > 0) numSteps.Value = AutoSteps;
                 if (AutoSampler == "euler") cboSampler.SelectedIndex = 1;
@@ -1871,6 +2012,9 @@ namespace TelaStudio
             if (!File.Exists(exe)) { Log("找不到 tela.exe，请先选程序"); MessageBox.Show(this, "找不到 tela.exe", "提示"); return; }
             string md = txtModels.Text.Trim();
             if (!Directory.Exists(Path.Combine(md, "diffusion_models"))) { Log("模型目录不对：缺 diffusion_models"); return; }
+
+            // 资源预检：只在开跑前提醒一次，绝不中途杀任务（用不用由你决定）
+            if (!ResourcePreflight()) return;
 
             // 环境预检：缺关键项先说清楚，别让它跑到一半崩掉（可以坚持跑）
             if (!EnvPreflight(md)) return;
@@ -2075,7 +2219,10 @@ namespace TelaStudio
             j.Cfg = (double)numCfg.Value;
             j.Crf = (int)numCrf.Value;
             j.Seed = (int)numSeed.Value;
-            j.VramBudget = numVram.Value > 0 ? ((int)numVram.Value).ToString() + "mb" : "auto";
+            j.VramBudget = numVram.Value > 0 ? ((int)numVram.Value).ToString() + "mb" : AutoVramBudget();
+            j.RamLimitMb = numRamLimit != null && numRamLimit.Value > 0
+                ? (int)numRamLimit.Value
+                : Core.AutoRamLimitMb();
             j.RefCache = cboRefCache.SelectedIndex <= 0 ? ""
                 : (cboRefCache.SelectedIndex == 1 ? "auto" : (cboRefCache.SelectedIndex == 2 ? "dna" : "dna:0,3"));
             j.KeyUntil = j.Mode == "viggle" && numKeyUntil != null ? (double)numKeyUntil.Value : -1;
@@ -2114,6 +2261,7 @@ namespace TelaStudio
                 if (!serve.IsRunning || serve.CurrentCheckpoint != checkpoint || serve.CurrentLora != lora)
                 {
                     SetStatus("启动 tela serve（首次要加载 11 GB 权重，约 6~10 秒）…");
+                    serve.RamLimitMb = job.RamLimitMb;
                     serve.Start(exe, modelsDir, checkpoint, lora, AppInfo.DefaultPort, Log);
                     if (!serve.WaitReady(120, Log)) { Finish(false, "tela serve 没起来，看日志"); return; }
                 }
@@ -2684,6 +2832,36 @@ namespace TelaStudio
                 Log("已载入分镜：" + shots.Count + " 个镜头（" + path + "）");
             }
             catch (Exception ex) { Log("读分镜文件失败：" + ex.Message); }
+        }
+
+        /// <summary>
+        /// 开跑前的资源预检（一次性，不拦死也不在中途杀）：
+        /// 内存/显存太紧就说清楚，让用户决定继续还是先去腾地方。
+        /// </summary>
+        bool ResourcePreflight()
+        {
+            long availMb = Core.AvailPhysMB();
+            long freeVram, totalVram;
+            Core.GpuMemory(out freeVram, out totalVram);
+
+            List<string> warn = new List<string>();
+            if (availMb > 0 && availMb < 4096)
+                warn.Add("可用内存只有 " + (availMb / 1024.0).ToString("0.0") + " GB（建议留 4 GB 以上），跑长视频可能卡顿");
+            if (freeVram > 0 && freeVram < 2048)
+                warn.Add("显存空闲只有 " + freeVram + " MB" +
+                         (totalVram > 0 ? "（共 " + (totalVram / 1024.0).ToString("0.0") + " GB）" : "") +
+                         "，可能爆显存；如果是别的 tela 还在跑，先点「释放显存」");
+
+            if (warn.Count == 0) return true;
+            foreach (string w in warn) Log("资源提醒：" + w);
+            if (AutoRun) return true;   // 无人值守不弹窗
+
+            string msg = string.Join("\r\n\r\n", warn.ToArray())
+                + "\r\n\r\n现在的设置：显存预算 " + AutoVramBudget()
+                + "，内存上限 " + Core.AutoRamLimitMb() + " MB（都会按上限自限，不硬吃资源）。\r\n\r\n要现在开跑吗？";
+            // 只有明确点「是」才跑；点「否」= 先去腾地方
+            return MessageBox.Show(this, msg, "资源预检", MessageBoxButtons.YesNo, MessageBoxIcon.Warning)
+                == DialogResult.Yes;
         }
 
         void Finish(bool ok, string msg)
