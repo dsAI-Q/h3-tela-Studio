@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.1.3";
+        public const string Version = "0.2.0";
         public const string Title = "大圣Ai · tela-Studio";
         public const string DefaultPort = "8765";
 
@@ -141,7 +141,7 @@ namespace TelaStudio
                 return sr.ReadToEnd();
         }
 
-        /// <summary>POST JSON，返回响应原文。超时按秒算，默认 30 分钟。</summary>
+        /// <summary>POST JSON，返回响应原文。超时按秒算，默认 30 分钟。失败时抛出带响应体的异常。</summary>
         public static string HttpPostJson(string url, string json, int timeoutSec = 1800)
         {
             byte[] buf = Encoding.UTF8.GetBytes(json);
@@ -152,11 +152,32 @@ namespace TelaStudio
             req.Timeout = timeoutSec * 1000;
             req.ReadWriteTimeout = timeoutSec * 1000;
             req.Proxy = null;
-            using (Stream s = req.GetRequestStream()) s.Write(buf, 0, buf.Length);
-            using (WebResponse r = req.GetResponse())
-            using (Stream s = r.GetResponseStream())
-            using (StreamReader sr = new StreamReader(s, Encoding.UTF8))
-                return sr.ReadToEnd();
+            try
+            {
+                using (Stream s = req.GetRequestStream()) s.Write(buf, 0, buf.Length);
+                using (WebResponse r = req.GetResponse())
+                using (Stream s = r.GetResponseStream())
+                using (StreamReader sr = new StreamReader(s, Encoding.UTF8))
+                    return sr.ReadToEnd();
+            }
+            catch (WebException we)
+            {
+                // 400/500 时把 tela 返回的错误原文带出来，不然用户只看到「错误的请求」
+                string body = "";
+                try
+                {
+                    if (we.Response != null)
+                    {
+                        using (Stream es = we.Response.GetResponseStream())
+                        using (StreamReader er = new StreamReader(es, Encoding.UTF8))
+                            body = er.ReadToEnd();
+                    }
+                }
+                catch { }
+                HttpWebResponse hr = we.Response as HttpWebResponse;
+                string code = hr != null ? ((int)hr.StatusCode).ToString() + " " + hr.StatusDescription : we.Status.ToString();
+                throw new Exception("HTTP " + code + (body.Length > 0 ? "：\r\n" + body : ""), we);
+            }
         }
 
         public static Dictionary<string, object> ParseJson(string text)
