@@ -202,6 +202,27 @@ namespace TelaStudio
             Check(shotArr != null && shotArr.Length == 2, "storyboard.json 解析成数组");
             Check(Core.ParseJsonArray("not json") == null, "坏 JSON 返回 null");
 
+            // ---------- v0.3.1：宽高比 + 百万像素 ----------
+            int rw, rh;
+            Core.ResolutionFor(16, 9, 0.4, 32, out rw, out rh);
+            Check(rw == 832 && rh == 480, "16:9 + 0.4MP → 832×480");
+            Core.ResolutionFor(9, 16, 0.4, 32, out rw, out rh);
+            Check(rw == 480 && rh == 832, "9:16 + 0.4MP → 480×832");
+            Core.ResolutionFor(1, 1, 1.0, 32, out rw, out rh);
+            Check(rw == rh && rw % 32 == 0, "1:1 + 1MP → 正方形且对齐 32");
+            Core.ResolutionFor(16, 9, 0.4, 32, out rw, out rh);
+            int px = rw * rh;
+            Check(Math.Abs(px / 1000000.0 - 0.4) < 0.03, "总像素量接近填的百万像素");
+            Core.ResolutionFor(0, 0, 0, 32, out rw, out rh);
+            Check(rw > 0 && rh > 0, "非法比例回落到默认值不崩");
+
+            // ---------- v0.3.1：资源自限 ----------
+            Check(Core.AutoRamLimitMb() == 0 || Core.AutoRamLimitMb() >= 2048, "内存上限要么 0（读不到）要么 ≥2GB");
+            long am = Core.AvailPhysMB(), tm = Core.TotalPhysMB();
+            if (am > 0 && tm > 0)
+                Check(Core.AutoRamLimitMb() <= tm, "内存上限不超过物理内存");
+
+
 
             // /v1/images 的返回解析（这条踩过坑：数组不是 object[] 时取不到 b64）
             Dictionary<string, object> imgResp = Core.ParseJson(
