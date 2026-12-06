@@ -37,7 +37,8 @@ namespace TelaStudio
         // 参数
         NumericUpDown numW, numH, numSec, numSteps, numSeed, numVram;
         NumericUpDown numCfg, numCrf;
-        ComboBox cboLora, cboCkpt, cboSampler, cboQuality;
+        ComboBox cboLora, cboCkpt, cboSampler, cboQuality, cboRefCache;
+        NumericUpDown numKeyUntil;
         Label lblFps, lblLoraHint, lblSec;
         CheckBox chkAspectRef, chkAspectFL, chkWide;
         NumericUpDown numWinFrames, numWinOverlap;
@@ -240,7 +241,9 @@ namespace TelaStudio
                 lblExeState.ForeColor = Color.FromArgb(255, 190, 190);
                 return;
             }
-            lblExeState.Text = "程序就绪　模型目录 " + (Directory.Exists(txtModels.Text) ? "存在" : "未找到") + EnvTail();
+            string ver = Core.TelaVersion(p);
+            lblExeState.Text = "程序就绪" + (ver.Length > 0 ? "　tela " + ver : "")
+                + "　模型目录 " + (Directory.Exists(txtModels.Text) ? "存在" : "未找到") + EnvTail();
             lblExeState.ForeColor = (envReport != null && envReport.HasFatal)
                 ? Color.FromArgb(255, 190, 190)
                 : Color.FromArgb(170, 255, 210);
@@ -563,6 +566,24 @@ namespace TelaStudio
             v5.SetBounds(520, 140, 480, 40);
             tabViggle.Controls.Add(v5);
 
+            Label v7 = new Label();
+            v7.Text = "锁定帧保持到进度";
+            v7.SetBounds(740, 86, 140, 20);
+            tabViggle.Controls.Add(v7);
+            numKeyUntil = new NumericUpDown();
+            numKeyUntil.SetBounds(740, 108, 70, 24);
+            numKeyUntil.DecimalPlaces = 2;
+            numKeyUntil.Increment = 0.1m;
+            numKeyUntil.Minimum = 0m;
+            numKeyUntil.Maximum = 1m;
+            numKeyUntil.Value = 0.9m;
+            tabViggle.Controls.Add(numKeyUntil);
+            Label v8 = new Label();
+            v8.Text = "0.9 = 前 4 步锁着，后面放开";
+            v8.ForeColor = Color.Gray;
+            v8.SetBounds(816, 111, 220, 20);
+            tabViggle.Controls.Add(v8);
+
             Label v6 = new Label();
             v6.Text = "提示词（中文可用）";
             v6.SetBounds(12, 230, 400, 20);
@@ -683,6 +704,9 @@ namespace TelaStudio
             lblFps.SetBounds(392, y, 150, 20);
             lblFps.ForeColor = Color.Gray;
             p.Controls.Add(lblFps);
+            ToolTip tipFps = new ToolTip();
+            tipFps.SetToolTip(lblFps, "tela 只支持 17k+5 帧（22/39/56/73/124/141…），你填的秒数会自动对齐到最近的标准帧数");
+            tipFps.SetToolTip(numSec, "填秒数；实际帧数看右边（tela 只认 17k+5 帧）");
             numSec.ValueChanged += delegate { RefreshFps(); };
             RefreshFps();
 
@@ -769,6 +793,21 @@ namespace TelaStudio
             qh.SetBounds(662, y, 200, 20);
             p.Controls.Add(qh);
 
+            // ---- 第 5 行：参考缓存（DnA，Ref2VA 反复用同一张参考图时提速）----
+            MkLabel(p, "参考缓存", 10, 154);
+            cboRefCache = new ComboBox();
+            cboRefCache.SetBounds(80, 151, 150, 24);
+            cboRefCache.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboRefCache.Items.AddRange(new object[] { "关闭", "auto（自动判断）", "dna", "dna:0,3" });
+            cboRefCache.SelectedIndex = 0;
+            p.Controls.Add(cboRefCache);
+
+            Label rcHint = new Label();
+            rcHint.Text = "DnA：同一批参考图连续生成时省掉重复编码（第一次略慢）；要 tela 0.4.24 以上";
+            rcHint.ForeColor = Color.Gray;
+            rcHint.SetBounds(240, 154, 620, 20);
+            p.Controls.Add(rcHint);
+
             // ---- 第 6 行：长视频窗口化 ----
             chkWide = new CheckBox();
             chkWide.Text = "长视频窗口化（6 秒以上必开）";
@@ -843,9 +882,11 @@ namespace TelaStudio
         void RefreshFps()
         {
             if (lblFps == null) return;
-            int frames = (int)Math.Round((double)numSec.Value * 24);
-            if (frames < 1) frames = 1;
-            lblFps.Text = "= " + frames + " 帧 · " + (frames / 24.0).ToString("0.00") + " 秒";
+            int want = (int)Math.Round((double)numSec.Value * 24);
+            if (want < 1) want = 1;
+            int frames = Core.SnapFrames(want);
+            lblFps.Text = "= " + frames + " 帧 · " + Core.FramesToSeconds(frames).ToString("0.00") + " 秒";
+            lblFps.ForeColor = frames != want ? Color.FromArgb(190, 120, 0) : Color.Gray;
         }
 
         void RefreshLoraHint()
@@ -1302,6 +1343,8 @@ namespace TelaStudio
             BeginRunLog();
             btnStart.Enabled = false;
             btnCancel.Enabled = true;
+            bar.Style = ProgressBarStyle.Marquee;
+            bar.Value = 0;
             bar.MarqueeAnimationSpeed = 30;
             lblStatus.Text = "准备中…";
 
@@ -1329,6 +1372,14 @@ namespace TelaStudio
                 sb.AppendLine("· " + it.Name + "：" + it.Detail);
                 n++;
             }
+
+            // 无人值守（--auto-run）不能弹窗，否则脚本就卡死了：只写日志
+            if (AutoRun)
+            {
+                Log("环境检测有 " + n + " 项缺失，继续跑（无人值守模式不弹窗）：" + Environment.NewLine + sb.ToString());
+                return true;
+            }
+
             string msg = "环境检测有 " + n + " 项缺失，很可能跑不出结果：\r\n\r\n" + sb.ToString()
                 + "\r\n现在去「环境检测」里装？\r\n（选「否」= 不管它照样试跑）";
             DialogResult dr = MessageBox.Show(this, msg, "环境不完整",
@@ -1411,13 +1462,16 @@ namespace TelaStudio
                 if (ApplyAspect(j.FirstFrame, j.Width, j.Height, out w, out h))
                 { j.Width = w; j.Height = h; numW.Value = w; numH.Value = h; }
             }
-            j.Frames = j.Mode == "image" ? 1 : (int)Math.Round((double)numSec.Value * 24);
+            j.Frames = j.Mode == "image" ? 1 : Core.SnapFrames((int)Math.Round((double)numSec.Value * 24));
             j.Steps = (int)numSteps.Value;
             j.Sampler = SamplerName();
             j.Cfg = (double)numCfg.Value;
             j.Crf = (int)numCrf.Value;
             j.Seed = (int)numSeed.Value;
             j.VramBudget = numVram.Value > 0 ? ((int)numVram.Value).ToString() + "mb" : "auto";
+            j.RefCache = cboRefCache.SelectedIndex <= 0 ? ""
+                : (cboRefCache.SelectedIndex == 1 ? "auto" : (cboRefCache.SelectedIndex == 2 ? "dna" : "dna:0,3"));
+            j.KeyUntil = j.Mode == "viggle" && numKeyUntil != null ? (double)numKeyUntil.Value : -1;
             j.OutputPath = AutoOut.Length > 0
                 ? Core.UniquePath(AutoOut)
                 : Core.UniquePath(Core.MakeDefaultOutput(j.Mode, j.Mode == "image" ? ".png" : ".mp4"));
@@ -1470,11 +1524,12 @@ namespace TelaStudio
                 Dictionary<string, object> body = new Dictionary<string, object>();
                 body["prompt"] = job.Prompt;
                 body["size"] = job.Width + "x" + job.Height;
-                body["out"] = job.OutputPath;
                 if (job.Mode == "viggle")
                 {
                     body["refs"] = refs.ToArray();
                     if (job.VigPins.Length > 0) body["pins"] = job.VigPins;
+                    if (job.KeyUntil >= 0) body["keyframe_until"] = job.KeyUntil;
+                    body["remake"] = true;
                     body["frames"] = job.Frames;
                     body["steps"] = job.Steps;
                 }
@@ -1493,6 +1548,9 @@ namespace TelaStudio
                 body["sampler"] = job.Sampler;
                 body["cfg"] = job.Cfg;
                 body["crf"] = job.Crf;
+                // 显存预算：以前这个框填了没发出去，现在真发（auto 就不发，让 tela 自己算）
+                if (!string.IsNullOrEmpty(job.VramBudget) && job.VramBudget != "auto") body["vram_budget"] = job.VramBudget;
+                if (job.RefCache.Length > 0) body["ref_cache"] = job.RefCache;
                 if (chkWide.Checked && job.Mode != "image")
                 {
                     body["window_frames"] = (int)numWinFrames.Value;
@@ -1503,27 +1561,34 @@ namespace TelaStudio
 
                 string json = Core.ToJson(body);
                 if (cancelRequested) { Finish(false, "已取消（未提交）"); return; }
-                Log("请求：" + json.Length + " 字节");
-                SetStatus("已提交，等待 tela 返回（" + (job.Mode == "image" ? "静帧" : job.Frames + " 帧 / " + job.Steps + " 步") + "）…");
+                if (job.Mode != "image")
+                {
+                    int wantFrames = (int)Math.Round((double)numSec.Value * 24);
+                    if (wantFrames != job.Frames)
+                        Log("时长 " + ((double)numSec.Value).ToString("0.00") + " 秒 → 对齐成 " + job.Frames
+                            + " 帧（" + Core.FramesToSeconds(job.Frames).ToString("0.00") + " 秒，tela 只认 17k+5 帧）");
+                }
+                Log("请求：" + json.Length + " 字节　" + (serve.SupportsV1 ? "走 /v1 接口" : "走旧接口 /render"));
 
-                string resp = Core.HttpPostJson("http://127.0.0.1:" + serve.Port + "/render", json);
-                Dictionary<string, object> r = Core.ParseJson(resp);
-                if (r == null) { Finish(false, "tela 返回无法解析：" + resp.Substring(0, Math.Min(200, resp.Length))); return; }
+                string outPath = job.OutputPath;
+                Dictionary<string, object> stats = ExecJob(job, json, outPath);
 
-                long encode = Core.GetLong(r, "encode_ms"), dit = Core.GetLong(r, "dit_ms");
-                long decode = Core.GetLong(r, "decode_ms"), wall = Core.GetLong(r, "wall_ms");
-                bool cacheHit = r.ContainsKey("cache_hit") && r["cache_hit"] is bool && (bool)r["cache_hit"];
-                string outPath = Core.GetStr(r, "out", job.OutputPath);
+                long encode = Core.GetLong(stats, "encode_ms"), dit = Core.GetLong(stats, "dit_ms");
+                long decode = Core.GetLong(stats, "decode_ms"), wall = Core.GetLong(stats, "wall_ms");
+                bool cacheHit = stats != null && stats.ContainsKey("cache_hit") && stats["cache_hit"] is bool && (bool)stats["cache_hit"];
 
-                Log(string.Format("完成：总 {0:0.0}s（编码 {1:0.0}s{5} · DiT {2:0.0}s · 解码 {3:0.0}s）",
-                    wall / 1000.0, encode / 1000.0, dit / 1000.0, decode / 1000.0, "", cacheHit ? "（缓存命中）" : ""));
+                Log(string.Format("完成：总 {0:0.0}s（编码 {1:0.0}s · DiT {2:0.0}s · 解码 {3:0.0}s）{4}",
+                    wall / 1000.0, encode / 1000.0, dit / 1000.0, decode / 1000.0, cacheHit ? "（缓存命中）" : ""));
                 Log("成片：" + outPath);
                 if (File.Exists(outPath))
                 {
-                    string dir = Path.GetDirectoryName(outPath);
                     try { Process.Start("explorer.exe", "/select,\"" + outPath + "\""); } catch { }
                 }
                 Finish(true, "完成 → " + outPath);
+            }
+            catch (OperationCanceledException)
+            {
+                Finish(false, "已取消（tela 当前任务被中断）");
             }
             catch (Exception ex)
             {
@@ -1540,6 +1605,159 @@ namespace TelaStudio
             }
         }
 
+        // ---------------- 提交任务：新接口 /v1，老内核退回 /render ----------------
+
+        /// <summary>按内核版本选接口；/v1 撞 404 自动降级（用户装了老 tela 也不会炸）。</summary>
+        Dictionary<string, object> ExecJob(RenderJob job, string json, string outPath)
+        {
+            if (serve.SupportsV1)
+            {
+                try
+                {
+                    return ExecV1(job, json, outPath);
+                }
+                catch (Exception ex)
+                {
+                    if (ex.Message.IndexOf("404", StringComparison.Ordinal) < 0) throw;
+                    serve.DisableV1();
+                    Log("tela 没有 /v1 接口（版本 " + (serve.Version.Length == 0 ? "未知" : serve.Version) + "），退回旧接口 /render");
+                }
+            }
+            return ExecLegacy(job, json);
+        }
+
+        /// <summary>旧接口：同步等结果，tela 自己写文件。</summary>
+        Dictionary<string, object> ExecLegacy(RenderJob job, string json)
+        {
+            SetStatus("已提交，等待 tela 返回（" + (job.Mode == "image" ? "静帧" : job.Frames + " 帧 / " + job.Steps + " 步") + "）…");
+            Dictionary<string, object> body = Core.ParseJson(json);
+            body["out"] = job.OutputPath;
+            string resp = Core.HttpPostJson("http://127.0.0.1:" + serve.Port + "/render", Core.ToJson(body));
+            Dictionary<string, object> r = Core.ParseJson(resp);
+            if (r == null) throw new Exception("tela 返回无法解析：" + Cut(resp, 200));
+            return r;
+        }
+
+        /// <summary>新接口：静帧走 images，视频走异步 /v1/videos（有真进度）。</summary>
+        Dictionary<string, object> ExecV1(RenderJob job, string json, string outPath)
+        {
+            string baseUrl = "http://127.0.0.1:" + serve.Port;
+            if (job.Mode == "image") return ExecV1Image(job, json, outPath, baseUrl);
+
+            Dictionary<string, object> body = Core.ParseJson(json);
+            body.Remove("out");
+            string resp = Core.HttpPostJson(baseUrl + "/v1/videos", Core.ToJson(body), 120);
+            Dictionary<string, object> started = Core.ParseJson(resp);
+            if (started == null) throw new Exception("tela 返回无法解析：" + Cut(resp, 200));
+            string id = Core.GetStr(started, "id");
+            if (id.Length == 0) throw new Exception("tela 没给任务 id：" + Cut(resp, 200));
+            Log("已排队：" + id + "（" + job.Frames + " 帧 / " + job.Steps + " 步）");
+            SetStatus("生成中…（tela 正在跑，进度会实时更新）");
+
+            DateTime t0 = DateTime.Now;
+            int lastPct = -1;
+            int lastLoggedPct = -1;
+            Dictionary<string, object> st = null;
+            while (true)
+            {
+                if (cancelRequested)
+                {
+                    try { Core.HttpDelete(baseUrl + "/v1/videos/" + id, 10); } catch { }
+                    try { serve.Stop(); } catch { }   // tela 不能中途取消，只能把 serve 关掉
+                    throw new OperationCanceledException();
+                }
+                Thread.Sleep(600);
+                try { st = Core.ParseJson(Core.HttpGet(baseUrl + "/v1/videos/" + id, 20)); }
+                catch { continue; }
+                if (st == null) continue;
+
+                string status = Core.GetStr(st, "status");
+                int pct = (int)Core.GetLong(st, "progress");
+                string err = Core.GetStr(st, "error");
+                if (pct != lastPct)
+                {
+                    lastPct = pct;
+                    SetBar(pct);
+                    // 日志只记每 20% 一次，别把框刷满；状态栏每次都更新
+                    if (lastLoggedPct < 0 || pct - lastLoggedPct >= 20 || pct >= 100)
+                    {
+                        Log("生成中 " + pct + "%");
+                        lastLoggedPct = pct;
+                    }
+                }
+                SetStatusQuiet("生成中 " + pct + "%　已用 " + ((int)(DateTime.Now - t0).TotalSeconds) + " 秒");
+                if (status == "completed") break;
+                if (status == "failed" || err.Length > 0)
+                    throw new Exception("tela 失败：" + (err.Length > 0 ? err : status));
+                if ((DateTime.Now - t0).TotalSeconds > 1800) throw new Exception("30 分钟还没跑完，已放弃等待");
+            }
+            SetBar(100);
+
+            byte[] data = Core.HttpGetBytes(baseUrl + "/v1/videos/" + id + "/content", 300);
+            if (data == null || data.Length < 1024)
+                throw new Exception("拿到的视频文件不对（" + (data == null ? 0 : data.Length) + " 字节）");
+            string dir = Path.GetDirectoryName(outPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllBytes(outPath, data);
+            try { Core.HttpDelete(baseUrl + "/v1/videos/" + id, 15); } catch { }
+            Log("已下载成片 " + (data.Length / 1024) + " KB");
+
+            Dictionary<string, object> tela = Core.Sub(st, "tela");
+            return tela != null ? tela : new Dictionary<string, object>();
+        }
+
+        /// <summary>静帧：文生图 / 图像编辑，拿 b64 自己写 PNG。</summary>
+        Dictionary<string, object> ExecV1Image(RenderJob job, string json, string outPath, string baseUrl)
+        {
+            bool edit = job.Refs.Count > 0;
+            Dictionary<string, object> body = Core.ParseJson(json);
+            body.Remove("out");
+            body.Remove("crf");                     // png 用不上
+            body["response_format"] = "b64_json";
+            body["output_format"] = "png";
+            if (!edit) body.Remove("refs");
+
+            SetStatus("已提交（" + (edit ? "图像编辑" : "文生图") + "），等 tela 出图…");
+            string resp = Core.HttpPostJson(baseUrl + (edit ? "/v1/images/edits" : "/v1/images/generations"),
+                Core.ToJson(body), 1800);
+            Dictionary<string, object> r = Core.ParseJson(resp);
+            if (r == null) throw new Exception("tela 返回无法解析：" + Cut(resp, 200));
+
+            string b64 = Core.FirstB64(r);
+            if (b64.Length == 0) throw new Exception("tela 没返回图片（b64_json 为空）：" + Cut(resp, 200));
+            byte[] png = Convert.FromBase64String(b64);
+            string dir = Path.GetDirectoryName(outPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllBytes(outPath, png);
+            Log("已保存 PNG " + (png.Length / 1024) + " KB");
+
+            Dictionary<string, object> tela = Core.Sub(r, "tela");
+            return tela != null ? tela : new Dictionary<string, object>();
+        }
+
+        static string Cut(string s, int n)
+        {
+            if (s == null) return "";
+            return s.Length <= n ? s : s.Substring(0, n) + "…";
+        }
+
+        void SetBar(int pct)
+        {
+            try
+            {
+                if (InvokeRequired) { BeginInvoke((Action)delegate { SetBar(pct); }); return; }
+                if (pct < 0) pct = 0;
+                if (pct > 100) pct = 100;
+                if (bar.Style != ProgressBarStyle.Continuous)
+                {
+                    bar.MarqueeAnimationSpeed = 0;
+                    bar.Style = ProgressBarStyle.Continuous;
+                }
+                bar.Value = pct;
+            }
+            catch { }
+        }
+
         void Finish(bool ok, string msg)
         {
             try
@@ -1551,6 +1769,15 @@ namespace TelaStudio
                 lblStatus.Text = msg;
                 lblStatus.ForeColor = ok ? Color.FromArgb(20, 110, 60) : Color.FromArgb(180, 40, 40);
                 Log(msg);
+                // 留档：失败时把整段日志写下来，方便用户直接发给我（界面上滚没了也能查）
+                try
+                {
+                    File.WriteAllText(Path.Combine(AppInfo.DataDir, ok ? "last-run.log" : "last-error.log"),
+                        "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] " + msg + Environment.NewLine
+                        + new string('-', 40) + Environment.NewLine + runLogBuf.ToString(),
+                        new UTF8Encoding(false));
+                }
+                catch { }
                 if (ok && !AutoRun) ShowAdCard();   // 成功跑完恢复名片；失败保留诊断日志
                 if (AutoRun)
                 {
@@ -1575,6 +1802,17 @@ namespace TelaStudio
                 if (InvokeRequired) { BeginInvoke((Action)delegate { SetStatus(s); }); return; }
                 lblStatus.Text = s;
                 Log(s);
+            }
+            catch { }
+        }
+
+        /// <summary>只更新状态栏、不写日志（进度这种高频刷新用它）。</summary>
+        void SetStatusQuiet(string s)
+        {
+            try
+            {
+                if (InvokeRequired) { BeginInvoke((Action)delegate { SetStatusQuiet(s); }); return; }
+                lblStatus.Text = s;
             }
             catch { }
         }
