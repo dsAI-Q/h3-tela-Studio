@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.2.3";
+        public const string Version = "0.3.0";
         public const string Title = "大圣Ai · tela-Studio";
         public const string DefaultPort = "8765";
 
@@ -99,6 +99,28 @@ namespace TelaStudio
                 return d;
             }
         }
+
+        /// <summary>框选出来的蒙版放这里（ASCII 名，tela 才读得懂）。</summary>
+        public static string MasksDir
+        {
+            get
+            {
+                string d = Path.Combine(DataDir, "masks");
+                try { Directory.CreateDirectory(d); } catch { }
+                return d;
+            }
+        }
+
+        /// <summary>分镜的中间片段放这里。</summary>
+        public static string PartsDir
+        {
+            get
+            {
+                string d = Path.Combine(DataDir, "parts");
+                try { Directory.CreateDirectory(d); } catch { }
+                return d;
+            }
+        }
     }
 
     /// <summary>一条渲染请求。</summary>
@@ -131,6 +153,35 @@ namespace TelaStudio
         public string VramBudget = "";          // 空 = auto
         public string RefCache = "";            // "" | auto | dna | dna:0,3
         public double KeyUntil = -1;            // Viggle 锁定帧保持到（<0 = 不发）
+        public List<string> Options = new List<string>();   // 引擎级参数：canvas/mask/denoise/facefix/refmod…
+        public List<Shot> Shots = new List<Shot>();         // 分镜
+
+        // 局部重绘
+        public string CanvasPath = "";
+        public string MaskSpec = "";            // path[:invert][:feather=N]
+        public double Denoise = 0.6;
+        public bool FaceFix;
+        public bool DiffDiffusion;
+    }
+
+    /// <summary>分镜里的一个镜头。</summary>
+    public class Shot
+    {
+        public string Prompt = "";
+        public int Frames = 39;
+        public string FirstFrame = "";
+        public List<string> Refs = new List<string>();
+        public string RefMod = "";
+        public double RefModStrength = 1.0;
+        public bool Chain = true;            // 接上一镜的最后一帧
+
+        public string Label(int index)
+        {
+            string p = Prompt.Replace("\r", " ").Replace("\n", " ").Trim();
+            if (p.Length > 22) p = p.Substring(0, 22) + "…";
+            return (index + 1) + ". " + (p.Length == 0 ? "（空）" : p)
+                + "　" + (Frames / 24.0).ToString("0.0") + "s" + (Chain ? " 接" : "");
+        }
     }
 
     public static class Core
@@ -192,6 +243,13 @@ namespace TelaStudio
         public static Dictionary<string, object> ParseJson(string text)
         {
             try { return Json.Deserialize<Dictionary<string, object>>(text); }
+            catch { return null; }
+        }
+
+        /// <summary>解析 JSON 数组（storyboard.json 用）。失败返回 null。</summary>
+        public static object ParseJsonArray(string text)
+        {
+            try { return new JavaScriptSerializer().DeserializeObject(text); }
             catch { return null; }
         }
 
@@ -378,7 +436,29 @@ namespace TelaStudio
         }
 
         /// <summary>
-        /// tela 的视频帧数只认 17k+5（22/39/56/73/124/209…）。给少了它会自己往上凑，
+        /// 拆蒙版说明：tela 的写法是 path[:invert][:grow=N][:feather=N]。
+        /// 注意不能按第一个冒号拆——Windows 盘符就是冒号（"E:\..."），
+        /// 只有出现在扩展名之后（.png:）的那个冒号才是后缀。
+        /// </summary>
+        public static string SplitMaskSpec(string spec, out string suffix)
+        {
+            suffix = "";
+            if (string.IsNullOrEmpty(spec)) return spec;
+            int dot = spec.LastIndexOf('.');
+            if (dot <= 0) return spec;
+            // 扩展名结束的位置：.png 之后
+            int end = dot + 1;
+            while (end < spec.Length && char.IsLetterOrDigit(spec[end])) end++;
+            int colon = end < spec.Length ? spec.IndexOf(':', end) : -1;
+            if (colon > 0)
+            {
+                suffix = spec.Substring(colon);
+                return spec.Substring(0, colon);
+            }
+            return spec;
+        }
+
+        /// <summary>tela 的视频帧数只认 17k+5（22/39/56/73/124/209…）。给少了它会自己往上凑，
         /// 结果就是「填 1 秒实际出 1.63 秒」，所以这里先对齐，界面显示真实时长。
         /// </summary>
         public static int SnapFrames(int want)
@@ -412,8 +492,7 @@ namespace TelaStudio
         }
 
         public static string HttpDelete(string url, int timeoutSec = 30)
-        {
-            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+        {            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = "DELETE";
             req.Timeout = timeoutSec * 1000;
             req.Proxy = null;
@@ -436,6 +515,100 @@ namespace TelaStudio
                 }
                 catch { }
                 throw new Exception("HTTP DELETE 失败" + (body.Length > 0 ? "：" + body : ""), we);
+            }
+        }
+
+        // ---------------- 外部工具（tela refmod / ffmpeg） ----------------
+
+        /// <summary>
+        /// 同步跑一个程序，返回退出码，输出（stdout+stderr）放 output。
+        /// 用于 `tela refmod` 这种一次性命令，和 ffmpeg 拼接。
+        /// </summary>
+        public static int RunTool(string exe, string args, int timeoutMs, out string output)
+        {
+            output = "";
+            try
+            {
+                ProcessStartInfo si = new ProcessStartInfo(exe, args);
+                si.UseShellExecute = false;
+                si.CreateNoWindow = true;
+                si.RedirectStandardOutput = true;
+                si.RedirectStandardError = true;
+                try { si.StandardOutputEncoding = Encoding.UTF8; si.StandardErrorEncoding = Encoding.UTF8; } catch { }
+                si.WorkingDirectory = Path.GetDirectoryName(exe);
+                StringBuilder sb = new StringBuilder();
+                using (Process p = new Process())
+                {
+                    p.StartInfo = si;
+                    p.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) sb.AppendLine(e.Data); };
+                    p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) sb.AppendLine(e.Data); };
+                    p.Start();
+                    p.BeginOutputReadLine();
+                    p.BeginErrorReadLine();
+                    if (!p.WaitForExit(timeoutMs))
+                    {
+                        try { p.Kill(); } catch { }
+                        output = sb.ToString();
+                        return -1;
+                    }
+                    p.WaitForExit();
+                    output = sb.ToString();
+                    return p.ExitCode;
+                }
+            }
+            catch (Exception ex)
+            {
+                output = ex.Message;
+                return -1;
+            }
+        }
+
+        /// <summary>用 ffmpeg 抽视频最后一帧（分镜接戏用）。</summary>
+        public static bool LastFrame(string ffmpeg, string video, string png)
+        {
+            try
+            {
+                if (File.Exists(png)) File.Delete(png);
+                string args = "-y -sseof -0.30 -i \"" + video + "\" -update 1 -q:v 1 \"" + png + "\"";
+                string o;
+                int code = RunTool(ffmpeg, args, 120000, out o);
+                return code == 0 && File.Exists(png) && new FileInfo(png).Length > 1024;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>拼 mp4：先试无损 concat（同参数最快），不行再重编码。</summary>
+        public static bool ConcatMp4(string ffmpeg, List<string> files, string outPath, out string log)
+        {
+            log = "";
+            try
+            {
+                string dir = Path.GetDirectoryName(outPath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                string listFile = Path.Combine(AppInfo.PartsDir, "concat_" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".txt");
+                StringBuilder sb = new StringBuilder();
+                foreach (string f in files) sb.AppendLine("file '" + f.Replace("'", "'\\''").Replace("\\", "/") + "'");
+                File.WriteAllText(listFile, sb.ToString(), new UTF8Encoding(false));
+
+                string o;
+                int code = RunTool(ffmpeg, "-y -f concat -safe 0 -i \"" + listFile + "\" -c copy \"" + outPath + "\"", 600000, out o);
+                log = o;
+                if (code == 0 && File.Exists(outPath) && new FileInfo(outPath).Length > 1024)
+                {
+                    try { File.Delete(listFile); } catch { }
+                    return true;
+                }
+                // 参数不完全一致时 -c copy 会失败，退回重编码
+                code = RunTool(ffmpeg, "-y -f concat -safe 0 -i \"" + listFile
+                    + "\" -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -b:a 192k \"" + outPath + "\"", 1800000, out o);
+                log += Environment.NewLine + o;
+                try { File.Delete(listFile); } catch { }
+                return code == 0 && File.Exists(outPath) && new FileInfo(outPath).Length > 1024;
+            }
+            catch (Exception ex)
+            {
+                log = ex.Message;
+                return false;
             }
         }
 
