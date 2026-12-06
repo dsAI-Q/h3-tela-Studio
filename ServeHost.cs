@@ -74,7 +74,7 @@ namespace TelaStudio
             if (RamLimitMb > 0)
             {
                 si.EnvironmentVariables["H3_HOST_PIN_LIMIT_MB"] = RamLimitMb.ToString();
-                if (log != null) log("内存上限 " + RamLimitMb + " MB（给系统留 4 GB）");
+                if (log != null) log("内存上限 " + RamLimitMb + " MB（给系统留出余量）");
             }
 
             proc = new Process();
