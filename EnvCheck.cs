@@ -83,6 +83,7 @@ namespace TelaStudio
         public string RunErr = "";
         public string GpuName = "";
         public string GpuDriver = "";
+        public string TelaVersion = "";
 
         // 模型清单（直接看目录，tela 起不来也能判断）
         public int CheckpointCount;
@@ -309,6 +310,9 @@ namespace TelaStudio
 
             // WMI 兜底：tela 起不来时也能说清是哪张卡、驱动多老
             EnvFixer.QueryGpu(out lf.GpuName, out lf.GpuDriver);
+
+            // tela 版本（--version，不加载 CUDA，很快）
+            lf.TelaVersion = Core.TelaVersion(telaExe);
             return lf;
         }
 
@@ -357,6 +361,18 @@ namespace TelaStudio
             else
                 r.Items.Add(new EnvItem("tela 自检", EnvState.Fail,
                     lf.RunErr.Length > 0 ? lf.RunErr : "tela doctor 跑不起来", GuessStartFix(lf)));
+
+            // 3b. tela 版本（0.4.24 才有 /v1 接口：真进度条、参考缓存、静帧 b64）
+            if (lf.TelaVersion.Length > 0)
+            {
+                if (Core.VersionAtLeast(lf.TelaVersion, "0.4.24"))
+                    r.Items.Add(new EnvItem("tela 版本", EnvState.Ok,
+                        lf.TelaVersion + "（/v1 接口：真进度条、参考缓存可用）", EnvFix.None));
+                else
+                    r.Items.Add(new EnvItem("tela 版本", EnvState.Warn,
+                        lf.TelaVersion + "：旧内核，没有 /v1 接口和 FaceFix/RefMod/分镜等新功能（本工具会自动退回旧接口）；" +
+                        "用「下载…」→① 可装最新版", EnvFix.Tela));
+            }
 
             Dictionary<string, object> gpu = Sub(doc, "gpu");
             long vramTotal = 0, vramFree = 0;
@@ -593,9 +609,12 @@ namespace TelaStudio
 
         static int CountArr(Dictionary<string, object> d, string key)
         {
-            if (d == null || !d.ContainsKey(key)) return 0;
-            object[] arr = d[key] as object[];
-            return arr == null ? 0 : arr.Length;
+            if (d == null || !d.ContainsKey(key) || d[key] == null) return 0;
+            object o = d[key];
+            object[] arr = o as object[];                 // JavaScriptSerializer 有时给 object[]
+            if (arr != null) return arr.Length;
+            System.Collections.IList list = o as System.Collections.IList;   // 有时给 ArrayList
+            return list == null ? 0 : list.Count;
         }
     }
 
