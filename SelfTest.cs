@@ -225,6 +225,21 @@ namespace TelaStudio
             Core.ResolutionFor(1, 1, 0.01, 32, out rw, out rh);
             Check(rw >= 32 && rw % 32 == 0, "0.01MP 也给出合法尺寸");
 
+            // ---------- v0.3.8：局部重绘按底图尺寸，不选宽高比 ----------
+            string tmpImg = Path.Combine(Path.GetTempPath(), "tela_selftest_inp_" + Guid.NewGuid().ToString("N") + ".png");
+            try
+            {
+                using (System.Drawing.Bitmap bmp = new System.Drawing.Bitmap(900, 700))
+                { bmp.Save(tmpImg, System.Drawing.Imaging.ImageFormat.Png); }
+                int iw, ih;
+                Check(Core.InpaintSize(tmpImg, out iw, out ih) && iw == 896 && ih == 672, "900×700 底图 → 896×672（对齐 32）");
+            }
+            catch (Exception ex) { Check(false, "局部重绘尺寸自检：造图失败 " + ex.Message); }
+            finally { try { File.Delete(tmpImg); } catch { } }
+            int iw2, ih2;
+            Check(!Core.InpaintSize(@"E:\nope\none.png", out iw2, out ih2), "底图不存在时返回 false 不崩");
+            Check(ih2 == 0 && iw2 == 0, "底图不存在时尺寸为 0");
+
             // ---------- v0.3.1：资源自限 ----------
             Check(Core.AutoRamLimitMb() == 0 || Core.AutoRamLimitMb() >= 2048, "内存上限要么 0（读不到）要么 ≥2GB");
             long am = Core.AvailPhysMB(), tm = Core.TotalPhysMB();
