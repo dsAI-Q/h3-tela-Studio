@@ -79,7 +79,22 @@ namespace TelaStudio
             if (telaOpt.Length > 0) form.SetTelaPath(telaOpt);
             if (modelsOpt.Length > 0) form.SetModelsPath(modelsOpt);
             string tabOpt = Arg(args, "--tab", "");
-            if (tabOpt.Length > 0) form.ShowTab(tabOpt);
+            // 支持逗号串，例如 --tab inpaint,ref2va：按顺序切一遍，
+            // 用来复现「切进局部重绘页再切回来」的参数还原
+            if (tabOpt.Length > 0)
+            {
+                foreach (string t in tabOpt.Split(','))
+                {
+                    string one = t.Trim();
+                    if (one.Length > 0) form.ShowTab(one);
+                }
+            }
+            // 开发用：打完当前参数就退出，不建窗口（回归验证用）
+            if (Arg(args, "--print-preset", "0") == "1")
+            {
+                Console.WriteLine(form.DiagPreset());
+                return;
+            }
 
             bool created;
             // 开发用：exe 名字带 .next 时用独立的单例名，主程序正在跑也能并行开一个测界面
