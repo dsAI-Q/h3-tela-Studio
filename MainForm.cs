@@ -60,7 +60,7 @@ namespace TelaStudio
         NumericUpDown numCfg, numCrf;
         ComboBox cboLora, cboCkpt, cboSampler, cboQuality, cboRefCache, cboAspect;
         NumericUpDown numMP, numKeyUntil, numRamLimit;
-        Label lblFps, lblLoraHint, lblSec, lblSize, lblAspect, lblMP;
+        Label lblFps, lblLoraHint, lblSec, lblSize, lblAspect, lblMP, lblDenoiseHint;
         CheckBox chkAspectRef, chkAspectFL, chkWide;
         NumericUpDown numWinFrames, numWinOverlap;
         ComboBox cboWinBlend;
@@ -754,11 +754,12 @@ namespace TelaStudio
             numDenoise.Value = 0.60m;
             tabInpaint.Controls.Add(numDenoise);
 
-            Label c3h = new Label();
-            c3h.Text = "0.4 微调 / 0.6 常规 / 0.9 大改";
-            c3h.ForeColor = Color.Gray;
-            c3h.SetBounds(160, 120, 220, 20);
-            tabInpaint.Controls.Add(c3h);
+            lblDenoiseHint = new Label();
+            lblDenoiseHint.ForeColor = Color.Gray;
+            lblDenoiseHint.SetBounds(160, 120, 260, 20);
+            tabInpaint.Controls.Add(lblDenoiseHint);
+            numDenoise.ValueChanged += delegate { RefreshDenoiseHint(); };
+            RefreshDenoiseHint();
 
             chkFaceFix = new CheckBox();
             chkFaceFix.Text = "人脸修复（FaceFix：把蒙版区域裁出来放大重绘再贴回，人脸更清楚）";
@@ -780,7 +781,7 @@ namespace TelaStudio
             tabInpaint.Controls.Add(txtPromptInp);
 
             Label c5 = new Label();
-            c5.Text = "说明：局部重绘走的是「AI 生图」内核（静帧），输出尺寸＝底图尺寸（宽高自动对齐 32），不用另选宽高比。第一次改一张 832×480 约 20 秒；同一底图连着改第二处会快很多。";
+            c5.Text = "说明：输出尺寸＝底图尺寸（宽高对齐 32）。加帽子/发饰时框要往头顶上方留空间，强度 0.85 + 高质量档。";
             c5.ForeColor = Color.Gray;
             c5.SetBounds(12, 322, 996, 20);
             tabInpaint.Controls.Add(c5);
@@ -1477,7 +1478,7 @@ namespace TelaStudio
             // 所以这里显示底图的真实尺寸，不再显示"宽高比/百万像素"算出来的值。
             if (CurrentMode() == "inpaint")
             {
-                lblSize.SetBounds(64, lblSize.Top, 460, 20);
+                lblSize.SetBounds(64, lblSize.Top, 700, 20);
                 string c = txtCanvas == null ? "" : txtCanvas.Text.Trim();
                 int w0, h0;
                 if (Core.InpaintSize(c, out w0, out h0))
@@ -1497,6 +1498,28 @@ namespace TelaStudio
             int w2 = (int)numW.Value, h2 = (int)numH.Value;
             lblSize.ForeColor = Color.FromArgb(20, 110, 60);
             lblSize.Text = "= " + w2 + " × " + h2 + "（" + ((w2 * h2) / 1000000.0).ToString("0.00") + " MP）";
+        }
+
+        /// <summary>重绘强度的实时解释——不同用法要的值差很多，写在框旁边比藏在文档里有用。</summary>
+        void RefreshDenoiseHint()
+        {
+            if (lblDenoiseHint == null || numDenoise == null) return;
+            double v = (double)numDenoise.Value;
+            if (v < 0.5)
+            {
+                lblDenoiseHint.Text = "微调（去水印/改字）";
+                lblDenoiseHint.ForeColor = Color.Gray;
+            }
+            else if (v < 0.8)
+            {
+                lblDenoiseHint.Text = "常规（换颜色/换装）";
+                lblDenoiseHint.ForeColor = Color.Gray;
+            }
+            else
+            {
+                lblDenoiseHint.Text = "大改（加帽子/换发型）";
+                lblDenoiseHint.ForeColor = Color.FromArgb(20, 110, 60);
+            }
         }
 
         void RefreshFps()
