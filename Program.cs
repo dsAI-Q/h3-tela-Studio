@@ -78,6 +78,8 @@ namespace TelaStudio
             string modelsOpt = Arg(args, "--models", "");
             if (telaOpt.Length > 0) form.SetTelaPath(telaOpt);
             if (modelsOpt.Length > 0) form.SetModelsPath(modelsOpt);
+            string tabOpt = Arg(args, "--tab", "");
+            if (tabOpt.Length > 0) form.ShowTab(tabOpt);
 
             bool created;
             using (Mutex mutex = new Mutex(true, "tela-Studio_SingleInstance_v1", out created))
@@ -96,6 +98,13 @@ namespace TelaStudio
             for (int i = 0; i < a.Length - 1; i++)
                 if (a[i] == name) return a[i + 1];
             return def;
+        }
+
+        /// <summary>开关型参数（不带值），如 --facefix。</summary>
+        static bool HasFlag(string[] a, string name)
+        {
+            foreach (string s in a) if (s == name) return true;
+            return false;
         }
 
         /// <summary>
@@ -141,6 +150,14 @@ namespace TelaStudio
             if (double.TryParse(Arg(a, "--cfg", "0"), out d)) f.AutoCfg = d;
             if (int.TryParse(Arg(a, "--crf", "0"), out v)) f.AutoCrf = v;
             f.AutoOut = Arg(a, "--out", "");
+            f.AutoCanvas = Arg(a, "--canvas", "");
+            f.AutoMask = Arg(a, "--mask", "");
+            double d2;
+            if (double.TryParse(Arg(a, "--denoise", "0.6"), out d2)) f.AutoDenoise = d2;
+            f.AutoFaceFix = HasFlag(a, "--facefix");
+            f.AutoDiffDiff = HasFlag(a, "--diff-diffusion");
+            f.AutoRefMod = Arg(a, "--refmod", "");
+            f.AutoShotsFile = Arg(a, "--shots", "");
 
             string tela = Arg(a, "--tela", "");
             string models = Arg(a, "--models", "");
