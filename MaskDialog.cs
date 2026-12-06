@@ -105,7 +105,7 @@ namespace TelaStudio
             numFeather.SetBounds(452, pic.Bottom + 34, 60, 24);
             numFeather.Minimum = 0;
             numFeather.Maximum = 128;
-            numFeather.Value = 12;
+            numFeather.Value = 8;
             Controls.Add(numFeather);
 
             btnFull = new Button();
