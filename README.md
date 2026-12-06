@@ -63,11 +63,29 @@ mklink /J "E:\h3-tela\models\vae" "E:\ComfyUI\...\models\vae"
 
 | 页签 | tela checkpoint | 说明 |
 |---|---|---|
-| 多模态参考 Ref2VA | `minimax-h3-ref2va-int4` | 1~4 张参考图，提示词里作为 `<Picture 1..N>` |
+| 多模态参考 Ref2VA | `minimax-h3-ref2va-int4` | 最多 **9 张参考图** + **3 段参考视频** + **3 段参考音频** |
 | 首尾帧 FL2VA | `minimax-h3-fl2va-int4` | 首帧必填；尾帧可空（空了自由收尾） |
 | 静帧 Image | `minimax-h3-image-int4` | 单张静帧 |
 
 切换模式时工具会**自动重启对应的 tela serve**（一个 serve 只服务一个 checkpoint）。
+
+### 多模态参考怎么用
+
+Ref2VA 页有三列列表，拖文件进去会自动按扩展名分流：
+
+| 列表 | 上限 | 提示词里怎么指代 |
+|---|---|---|
+| 参考图 | 9 张 | `<Picture 1>` … `<Picture 9>` |
+| 参考视频 | 3 段 | `<Video 1>` … `<Video 3>`（自带音频轨会被一起用上） |
+| 参考音频 | 3 段 | `<Audio 1>` … `<Audio 3>` |
+
+参考视频就是「按这段视频的动作/镜头改」——给一张人物图 + 一段视频，
+提示词写「把 `<Video 1>` 里的人换成 `<Picture 1>` 里的女子，保持动作和镜头」，
+出来就是换脸换人但动作照搬。
+
+**提示**：Ref2VA 用一句话提示词容易变成「原样复制视频」，官方建议写六段式
+（subject_definitions / summary / retention_analysis / detailed_description /
+overall_soundscape / non_diegetic_music），代码里有参考链接。
 
 ## 已经替你处理掉的三个坑
 
