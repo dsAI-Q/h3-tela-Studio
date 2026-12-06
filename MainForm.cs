@@ -21,9 +21,9 @@ namespace TelaStudio
         TabControl tabs;
         TabPage tabRef, tabFL, tabImg;
         TextBox txtPromptRef, txtPromptFL, txtPromptImg;
-        ListBox lstRefs;
+        ListBox lstRefs, lstRefVideos, lstRefAudios;
         TextBox txtFirst, txtLast;
-        Button btnAddRef, btnClearRef, btnPickFirst, btnPickLast;
+        Button btnAddRef, btnClearRef, btnAddVideo, btnClearVideo, btnAddAudio, btnClearAudio, btnPickFirst, btnPickLast;
         Label lblRefHint;
 
         // 参数
@@ -54,7 +54,7 @@ namespace TelaStudio
         /// <summary>无人值守参数（--auto-run 时由 Program 填）。</summary>
         public string AutoMode = "";
         public string AutoPrompt = "";
-        public string[] AutoRefs;
+        public string[] AutoRefs, AutoRefVideos, AutoRefAudios;
         public string AutoFirst = "";
         public string AutoLast = "";
         public int AutoW, AutoH, AutoSecMilli, AutoSteps;
@@ -68,7 +68,7 @@ namespace TelaStudio
         public MainForm()
         {
             Text = AppInfo.Title + " " + AppInfo.Version;
-            ClientSize = new Size(1020, 840);
+            ClientSize = new Size(1020, 888);
             MinimumSize = new Size(900, 680);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(245, 247, 247);
@@ -238,7 +238,7 @@ namespace TelaStudio
         void BuildTabs()
         {
             tabs = new TabControl();
-            tabs.SetBounds(12, 74, 996, 340);
+            tabs.SetBounds(12, 74, 996, 356);
             tabs.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             tabs.SelectedIndexChanged += delegate { SyncMode(); };
             Controls.Add(tabs);
@@ -248,57 +248,63 @@ namespace TelaStudio
             tabs.TabPages.Add(tabRef);
 
             Label r1 = new Label();
-            r1.Text = "提示词（中文可用）";
-            r1.SetBounds(12, 8, 300, 20);
+            r1.Text = "提示词（中文可用；图→<Picture N>，视频→<Video N>，音频→<Audio N>）";
+            r1.SetBounds(12, 6, 900, 20);
             tabRef.Controls.Add(r1);
             txtPromptRef = MakePrompt();
-            txtPromptRef.SetBounds(12, 30, 660, 170);
+            txtPromptRef.SetBounds(12, 26, 996, 108);
             tabRef.Controls.Add(txtPromptRef);
 
-            Label r2 = new Label();
-            r2.Text = "参考图（1~4 张）";
-            r2.SetBounds(684, 8, 300, 20);
-            tabRef.Controls.Add(r2);
-            lstRefs = new ListBox();
-            lstRefs.SetBounds(684, 30, 290, 140);
-            lstRefs.HorizontalScrollbar = true;
-            lstRefs.AllowDrop = true;
-            lstRefs.DragEnter += delegate(object s, DragEventArgs e)
-            { e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; };
-            lstRefs.DragDrop += delegate(object s, DragEventArgs e)
+            // ---- 三个列表：图 / 视频 / 音频 ----
+            string[] heads = new string[] { "参考图（最多 9 张）", "参考视频（最多 3 段，含音频轨）", "参考音频（最多 3 段）" };
+            int[] xs = new int[] { 12, 336, 660 };
+            for (int i = 0; i < 3; i++)
             {
-                string[] fs = e.Data.GetData(DataFormats.FileDrop) as string[];
-                if (fs != null) foreach (string f in fs) AddRef(f);
-            };
-            tabRef.Controls.Add(lstRefs);
+                Label h = new Label();
+                h.Text = heads[i];
+                h.SetBounds(xs[i], 142, 300, 20);
+                tabRef.Controls.Add(h);
+            }
 
-            btnAddRef = new Button(); btnAddRef.Text = "添加…";
-            btnAddRef.SetBounds(684, 176, 90, 26);
-            btnAddRef.Click += delegate
+            lstRefs = MakeRefList(xs[0], 160, "图");
+            lstRefVideos = MakeRefList(xs[1], 160, "视频");
+            lstRefAudios = MakeRefList(xs[2], 160, "音频");
+
+            btnAddRef = MakeRefBtn("添加…", xs[0], 250, delegate
             {
                 OpenFileDialog d = new OpenFileDialog();
                 d.Filter = "图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp";
                 d.Multiselect = true;
                 d.Title = "选择参考图（第一张是 <Picture 1>）";
                 if (d.ShowDialog(this) == DialogResult.OK) foreach (string f in d.FileNames) AddRef(f);
-            };
-            tabRef.Controls.Add(btnAddRef);
+            });
+            btnClearRef = MakeRefBtn("清空", xs[0] + 84, 250, delegate { lstRefs.Items.Clear(); RefreshRefHint(); });
 
-            btnClearRef = new Button(); btnClearRef.Text = "清空";
-            btnClearRef.SetBounds(784, 176, 70, 26);
-            btnClearRef.Click += delegate { lstRefs.Items.Clear(); RefreshRefHint(); };
-            tabRef.Controls.Add(btnClearRef);
+            btnAddVideo = MakeRefBtn("添加…", xs[1], 250, delegate
+            {
+                OpenFileDialog d = new OpenFileDialog();
+                d.Filter = "视频|*.mp4;*.webm;*.mov;*.mkv|所有文件|*.*";
+                d.Multiselect = true;
+                d.Title = "选择参考视频（第一段是 <Video 1>）";
+                if (d.ShowDialog(this) == DialogResult.OK) foreach (string f in d.FileNames) AddRefVideo(f);
+            });
+            btnClearVideo = MakeRefBtn("清空", xs[1] + 84, 250, delegate { lstRefVideos.Items.Clear(); RefreshRefHint(); });
+
+            btnAddAudio = MakeRefBtn("添加…", xs[2], 250, delegate
+            {
+                OpenFileDialog d = new OpenFileDialog();
+                d.Filter = "音频|*.wav;*.mp3;*.m4a;*.flac;*.ogg|所有文件|*.*";
+                d.Multiselect = true;
+                d.Title = "选择参考音频（第一段是 <Audio 1>）";
+                if (d.ShowDialog(this) == DialogResult.OK) foreach (string f in d.FileNames) AddRefAudio(f);
+            });
+            btnClearAudio = MakeRefBtn("清空", xs[2] + 84, 250, delegate { lstRefAudios.Items.Clear(); RefreshRefHint(); });
 
             lblRefHint = new Label();
-            lblRefHint.Text = "参考图路径含中文会自动转存副本，原图不动";
+            lblRefHint.Text = "中文路径会自动转存副本，原图/原视频不动";
             lblRefHint.ForeColor = Color.Gray;
-            lblRefHint.SetBounds(12, 206, 660, 20);
+            lblRefHint.SetBounds(12, 282, 996, 20);
             tabRef.Controls.Add(lblRefHint);
-
-            chkAspectRef = new CheckBox();
-            chkAspectRef.Text = "按首图宽高比（总像素不变，自动对齐 32）";
-            chkAspectRef.SetBounds(12, 240, 660, 24);
-            tabRef.Controls.Add(chkAspectRef);
 
             // FL2VA
             tabFL = new TabPage("首尾帧 FL2VA");
@@ -342,11 +348,6 @@ namespace TelaStudio
             f4.ForeColor = Color.Gray; f4.SetBounds(12, 246, 660, 20);
             tabFL.Controls.Add(f4);
 
-            chkAspectFL = new CheckBox();
-            chkAspectFL.Text = "按首帧宽高比（总像素不变，自动对齐 32）";
-            chkAspectFL.SetBounds(12, 280, 660, 24);
-            tabFL.Controls.Add(chkAspectFL);
-
             // Image
             tabImg = new TabPage("静帧 Image");
             tabImg.BackColor = Color.White;
@@ -376,18 +377,65 @@ namespace TelaStudio
 
         void AddRef(string f)
         {
-            if (lstRefs.Items.Count >= 4) { Log("参考图最多 4 张"); return; }
+            if (lstRefs.Items.Count >= 9) { Log("参考图最多 9 张"); return; }
             lstRefs.Items.Add(f);
             RefreshRefHint();
+        }
+
+        void AddRefVideo(string f)
+        {
+            if (lstRefVideos.Items.Count >= 3) { Log("参考视频最多 3 段"); return; }
+            lstRefVideos.Items.Add(f);
+            RefreshRefHint();
+        }
+
+        void AddRefAudio(string f)
+        {
+            if (lstRefAudios.Items.Count >= 3) { Log("参考音频最多 3 段"); return; }
+            lstRefAudios.Items.Add(f);
+            RefreshRefHint();
+        }
+
+        ListBox MakeRefList(int x, int y, string kind)
+        {
+            ListBox lb = new ListBox();
+            lb.SetBounds(x, y, 300, 86);
+            lb.HorizontalScrollbar = true;
+            lb.AllowDrop = true;
+            lb.DragEnter += delegate(object s, DragEventArgs e)
+            { e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; };
+            lb.DragDrop += delegate(object s, DragEventArgs e)
+            {
+                string[] fs = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (fs != null) foreach (string f in fs) AddByKind(f, kind);
+            };
+            tabRef.Controls.Add(lb);
+            return lb;
+        }
+
+        void AddByKind(string f, string kind)
+        {
+            string ext = Path.GetExtension(f).ToLowerInvariant();
+            if (ext == ".mp4" || ext == ".webm" || ext == ".mov" || ext == ".mkv") AddRefVideo(f);
+            else if (ext == ".wav" || ext == ".mp3" || ext == ".m4a" || ext == ".flac" || ext == ".ogg") AddRefAudio(f);
+            else AddRef(f);
+        }
+
+        Button MakeRefBtn(string text, int x, int y, EventHandler click)
+        {
+            Button b = new Button();
+            b.Text = text;
+            b.SetBounds(x, y, 80, 26);
+            b.Click += click;
+            tabRef.Controls.Add(b);
+            return b;
         }
 
         void RefreshRefHint()
         {
             if (lblRefHint == null) return;
-            int n = lstRefs.Items.Count;
-            lblRefHint.Text = n == 0
-                ? "参考图路径含中文会自动转存副本，原图不动"
-                : "已选 " + n + " 张：" + Path.GetFileName(lstRefs.Items[0].ToString()) + (n > 1 ? " 等" : "");
+            lblRefHint.Text = "图 " + lstRefs.Items.Count + " / 9　视频 " + lstRefVideos.Items.Count
+                + " / 3　音频 " + lstRefAudios.Items.Count + " / 3　（中文路径自动转存副本，原文件不动）";
         }
 
         // ---------------- 参数 ----------------
@@ -395,7 +443,7 @@ namespace TelaStudio
         void BuildParams()
         {
             Panel p = new Panel();
-            p.SetBounds(12, 420, 996, 158);
+            p.SetBounds(12, 436, 996, 192);
             p.BackColor = Color.White;
             p.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(p);
@@ -500,6 +548,17 @@ namespace TelaStudio
             qh.SetBounds(772, y, 200, 20);
             p.Controls.Add(qh);
 
+            // ---- 第 5 行：宽高比 ----
+            chkAspectRef = new CheckBox();
+            chkAspectRef.Text = "Ref2VA 按首图宽高比（总像素不变，对齐 32）";
+            chkAspectRef.SetBounds(10, 158, 320, 24);
+            p.Controls.Add(chkAspectRef);
+
+            chkAspectFL = new CheckBox();
+            chkAspectFL.Text = "FL2VA 按首帧宽高比（总像素不变，对齐 32）";
+            chkAspectFL.SetBounds(350, 158, 320, 24);
+            p.Controls.Add(chkAspectFL);
+
             AddStretch(p, StretchMode.W);
             AddStretch(cboLora, StretchMode.W);
             AddStretch(txtModels, StretchMode.W);
@@ -565,7 +624,7 @@ namespace TelaStudio
         void BuildLog()
         {
             txtLog = new RichTextBox();
-            txtLog.SetBounds(12, 586, 996, 168);
+            txtLog.SetBounds(12, 636, 996, 168);
             txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
             txtLog.ReadOnly = true;
             txtLog.BackColor = Color.FromArgb(18, 24, 26);
@@ -576,8 +635,8 @@ namespace TelaStudio
             Controls.Add(txtLog);
 
             // 两张二维码压在日志框右侧（不单独加框）
-            picQr1 = MakeQrPicture("qr_group.png", "qr_group.png", 798, 592, 98, 98);
-            picQr2 = MakeQrPicture("qr_comfy.png", "qr_comfy.png", 904, 592, 96, 96);
+            picQr1 = MakeQrPicture("qr_group.png", "qr_group.png", 798, 642, 98, 98);
+            picQr2 = MakeQrPicture("qr_comfy.png", "qr_comfy.png", 904, 642, 96, 96);
         }
 
         PictureBox MakeQrPicture(string resName, string fileName, int x, int y, int w, int h)
@@ -720,7 +779,7 @@ namespace TelaStudio
         void BuildFooter()
         {
             Panel f = new Panel();
-            f.SetBounds(0, 760, ClientSize.Width, 70);
+            f.SetBounds(0, 810, ClientSize.Width, 70);
             f.BackColor = Color.FromArgb(235, 240, 240);
             f.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(f);
@@ -872,6 +931,8 @@ namespace TelaStudio
                 {
                     if (AutoPrompt.Length > 0) txtPromptRef.Text = AutoPrompt;
                     if (AutoRefs != null) foreach (string r in AutoRefs) if (r.Length > 0) lstRefs.Items.Add(r);
+                    if (AutoRefVideos != null) foreach (string rv in AutoRefVideos) if (rv.Length > 0) lstRefVideos.Items.Add(rv);
+                    if (AutoRefAudios != null) foreach (string ra in AutoRefAudios) if (ra.Length > 0) lstRefAudios.Items.Add(ra);
                 }
 
                 if (AutoW > 0) numW.Value = AutoW;
@@ -982,7 +1043,10 @@ namespace TelaStudio
             if (j.Mode == "ref2va")
             {
                 foreach (object o in lstRefs.Items) j.Refs.Add(o.ToString());
-                if (j.Refs.Count == 0) { MessageBox.Show(this, "Ref2VA 至少要一张参考图", "提示"); return null; }
+                foreach (object o in lstRefVideos.Items) j.RefVideos.Add(o.ToString());
+                foreach (object o in lstRefAudios.Items) j.RefAudios.Add(o.ToString());
+                if (j.Refs.Count + j.RefVideos.Count + j.RefAudios.Count == 0)
+                { MessageBox.Show(this, "Ref2VA 至少要给一张参考图、一段参考视频或一段参考音频", "提示"); return null; }
             }
             else if (j.Mode == "fl2va")
             {
@@ -1042,7 +1106,11 @@ namespace TelaStudio
 
                 // 参考图转 ASCII（转存出来的副本任务结束会删掉，原图不动）
                 List<string> refs = new List<string>();
-                foreach (string refPath in job.Refs)
+                List<string> allRefs = new List<string>();
+                allRefs.AddRange(job.Refs);
+                allRefs.AddRange(job.RefVideos);
+                allRefs.AddRange(job.RefAudios);
+                foreach (string refPath in allRefs)
                 {
                     string note;
                     string safe = Core.SafePath(refPath, out note);
