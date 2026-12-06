@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.4.1";
+        public const string Version = "0.4.2";
         public const string Title = "大圣Ai · tela-Studio";
         public const string DefaultPort = "8765";
 
