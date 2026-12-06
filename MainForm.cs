@@ -107,6 +107,11 @@ namespace TelaStudio
         // 宽高比 + 百万像素（更直观的分辨率写法）
         public string AutoAspect = "";
         public double AutoMP = 0;
+        // Viggle 视频编辑
+        public string AutoVigSrc = "";
+        public string[] AutoVigRefs;
+        public string AutoVigPins = "";
+        public bool AutoVigEdit;
 
         public MainForm()
         {
@@ -1885,6 +1890,17 @@ namespace TelaStudio
                 {
                     LoadShotsFromFile(AutoShotsFile);
                 }
+                else if (AutoMode == "viggle")
+                {
+                    if (AutoPrompt.Length > 0) txtPromptVig.Text = AutoPrompt;
+                    if (AutoVigSrc.Length > 0) txtVigSrc.Text = AutoVigSrc;
+                    if (AutoVigPins.Length > 0) txtVigPins.Text = AutoVigPins;
+                    rbVigEdit.Checked = AutoVigEdit;
+                    rbVigSwap.Checked = !AutoVigEdit;
+                    if (AutoVigRefs != null)
+                        foreach (string r in AutoVigRefs)
+                            if (r.Length > 0 && lstVigRefs.Items.Count < 2) lstVigRefs.Items.Add(r);
+                }
 
                 if (AutoMode == "fl2va")
                 {
@@ -2293,10 +2309,12 @@ namespace TelaStudio
                         // （DWD 要 fold 进权重，INT4 已经量化死了）
                         if (checkpoint.IndexOf("int4", StringComparison.OrdinalIgnoreCase) >= 0)
                         {
+                            Log("当前权重：" + checkpoint + "（INT4 预量化）");
                             Log("tela 原文：requires ':fold' on an INT8/BF16 base checkpoint"
                                 + "；而 --dwd-adapter 自己也要 fold → INT4 权重上两边都走不通。");
-                            Finish(false, "pi-H3 DWD 适配器不能配 INT4 权重：要用它得换 INT8/BF16 基底"
-                                + "（Viggle 视频编辑页用的就是 INT8，切过去再选它就行），或者把 LoRA 选回「（不挂 LoRA）」");
+                            Finish(false, "pi-H3 DWD 适配器不能配 INT4 权重（当前：" + checkpoint + "）："
+                                + "要用它得换 INT8/BF16 基底（Viggle 视频编辑页用的就是 INT8，切过去再选它就行），"
+                                + "或者把 LoRA 选回「（不挂 LoRA）」");
                             return;
                         }
                     }
