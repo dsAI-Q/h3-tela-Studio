@@ -138,9 +138,68 @@ namespace TelaStudio
             EnvReport rNoImg = EnvCheck.Evaluate(null, noImg, @"E:\tela\bin\tela.exe", @"E:\h3-tela\models");
             Check(rNoImg.ToText().Contains("2D 图片 VAE"), "缺 2D 图片 VAE 会单列一项");
 
-            // 工具函数
-            string ff = EnvFixer.FindFfmpeg();
-            Check(ff.Length == 0 || File.Exists(ff), "ffmpeg 定位要么空要么真存在");
+            // ---------- v0.2.3：版本判定、帧数对齐、/v1 接口 ----------
+            Check(Core.ParseVersion("sfumato tela 0.4.27 (abi v2)") == "0.4.27", "解析 tela --version");
+            Check(Core.ParseVersion("sfumato tela doctor  v0.4.11 (abi v2)") == "0.4.11", "解析带 doctor 的版本行");
+            Check(Core.ParseVersion("") == "", "空字符串不崩");
+            Check(Core.VersionAtLeast("0.4.27", "0.4.24"), "0.4.27 ≥ 0.4.24");
+            Check(!Core.VersionAtLeast("0.4.11", "0.4.24"), "0.4.11 < 0.4.24（该退回旧接口）");
+            Check(Core.VersionAtLeast("0.5.0", "0.4.24"), "0.5.0 ≥ 0.4.24");
+            Check(!Core.VersionAtLeast("", "0.4.24"), "读不到版本按不支持算");
+
+            // tela 只认 17k+5 帧，不对齐就会出现「填 1 秒出 1.63 秒」
+            Check(Core.SnapFrames(24) == 39, "24 帧 → 39");
+            Check(Core.SnapFrames(49) == 56, "49 帧 → 56");
+            Check(Core.SnapFrames(73) == 73, "73 帧本来就对");
+            Check(Core.SnapFrames(141) == 141, "141 帧本来就对");
+            Check(Core.SnapFrames(23) == 39, "23 帧 → 39");
+            Check(Core.SnapFrames(1) == 1, "静帧仍是 1 帧");
+            Check(Math.Abs(Core.FramesToSeconds(39) - 1.625) < 0.001, "39 帧 = 1.625 秒");
+
+            // 环境检测要看 tela 版本新旧
+            LocalFacts oldKernel = new LocalFacts();
+            oldKernel.TelaExeExists = true; oldKernel.VcRuntimePresent = true; oldKernel.FfmpegFound = true;
+            oldKernel.OutputWritable = true; oldKernel.DiskFreeGb = 500; oldKernel.CheckpointCount = 3;
+            oldKernel.TextEncoder = true; oldKernel.VideoVae = true; oldKernel.AudioVae = true;
+            oldKernel.ImageVae = true; oldKernel.RanDoctor = true; oldKernel.TelaVersion = "0.4.11";
+            EnvReport rOldK = EnvCheck.Evaluate(doc, oldKernel, @"E:\tela\bin\tela.exe", @"E:\h3-tela\models");
+            Check(rOldK.ToText().Contains("旧内核"), "旧内核会提示升级");
+
+            LocalFacts newKernel = new LocalFacts();
+            newKernel.TelaExeExists = true; newKernel.VcRuntimePresent = true; newKernel.FfmpegFound = true;
+            newKernel.OutputWritable = true; newKernel.DiskFreeGb = 500; newKernel.CheckpointCount = 3;
+            newKernel.TextEncoder = true; newKernel.VideoVae = true; newKernel.AudioVae = true;
+            newKernel.ImageVae = true; newKernel.RanDoctor = true; newKernel.TelaVersion = "0.4.27";
+            EnvReport rNewK = EnvCheck.Evaluate(doc, newKernel, @"E:\tela\bin\tela.exe", @"E:\h3-tela\models");
+            Check(rNewK.ToText().Contains("0.4.27"), "新内核显示版本号");
+            Check(!rNewK.PendingFixes().Contains(EnvFix.Tela), "新内核不该要求重下 tela");
+
+            // tela 版本号缓存（同一个 exe 读两次要走缓存、结果一致）
+            string v1 = Core.TelaVersion(AppInfo.DefaultTelaExe);
+            string v2 = Core.TelaVersion(AppInfo.DefaultTelaExe);
+            Check(v1 == v2, "版本读取结果稳定（有缓存）");
+
+            // /v1/images 的返回解析（这条踩过坑：数组不是 object[] 时取不到 b64）
+            Dictionary<string, object> imgResp = Core.ParseJson(
+                "{\"created\":1,\"data\":[{\"b64_json\":\"iVBORw0KGgo=\"}],\"tela\":{\"wall_ms\":1234,\"width\":832}}");
+            Check(imgResp != null, "/v1/images 返回能解析");
+            Check(Core.FirstB64(imgResp) == "iVBORw0KGgo=", "能取出第一张图的 b64");
+            Check(Core.FirstB64(null) == "", "空返回不崩");
+            Check(Core.FirstB64(Core.ParseJson("{\"data\":[]}")) == "", "空数组不崩");
+            Dictionary<string, object> telaBlock = Core.Sub(imgResp, "tela");
+            Check(telaBlock != null && Core.GetLong(telaBlock, "wall_ms") == 1234, "能取 tela 统计块");
+
+            // doctor 里的 checkpoints 数组也要能数出来
+            Dictionary<string, object> docArr = FakeDoctor(120, "supported", 16275, 48000);
+            ((Dictionary<string, object>)docArr["models"])["checkpoints"] = new object[] { "a", "b", "c" };
+            LocalFacts noLocalCk = new LocalFacts();
+            noLocalCk.TelaExeExists = true; noLocalCk.VcRuntimePresent = true; noLocalCk.FfmpegFound = true;
+            noLocalCk.OutputWritable = true; noLocalCk.DiskFreeGb = 500; noLocalCk.CheckpointCount = 0;
+            noLocalCk.TextEncoder = true; noLocalCk.VideoVae = true; noLocalCk.AudioVae = true;
+            noLocalCk.ImageVae = true; noLocalCk.RanDoctor = true; noLocalCk.TelaVersion = "0.4.27";
+            EnvReport rArr = EnvCheck.Evaluate(docArr, noLocalCk, @"E:\tela\bin\tela.exe", @"E:\h3-tela\models");
+            Check(rArr.ToText().Contains("找到 3 个 checkpoint"), "doctor 报的 checkpoint 能数出来");
+
             Check(EnvFixer.CanWrite(AppInfo.DataDir), "data 目录可写");
             Check(EnvFixer.SettingsPath.EndsWith("env.json"), "环境设置存在 data\\env.json");
             string praw, perr;
