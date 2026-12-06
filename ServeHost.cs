@@ -12,6 +12,7 @@ namespace TelaStudio
         public string Port = AppInfo.DefaultPort;
         public string CurrentCheckpoint = "";
         public string CurrentLora = "";
+        public string CurrentDwd = "";      // pi-H3 DWD 适配器路径（走 --dwd-adapter）
         public string LogPath = "";
         public string Version = "";          // tela 版本（从 /health 读，如 0.4.27）
         public int RamLimitMb = 0;           // >0 时给 tela 设 H3_HOST_PIN_LIMIT_MB（常驻内存上限）
@@ -34,6 +35,12 @@ namespace TelaStudio
         /// <summary>启动 serve。checkpoint 是 models\diffusion_models 下的文件名。</summary>
         public void Start(string exePath, string modelsDir, string checkpoint, string lora, string port, Action<string> log)
         {
+            Start(exePath, modelsDir, checkpoint, lora, "", port, log);
+        }
+
+        /// <summary>dwd 不为空时走 --dwd-adapter（pi-H3 适配器，不是 LoRA）。</summary>
+        public void Start(string exePath, string modelsDir, string checkpoint, string lora, string dwd, string port, Action<string> log)
+        {
             Stop();
             Port = string.IsNullOrEmpty(port) ? AppInfo.DefaultPort : port;
             Version = "";
@@ -43,6 +50,7 @@ namespace TelaStudio
             string args = "serve --models \"" + modelsDir + "\"";
             if (!string.IsNullOrEmpty(checkpoint)) args += " --checkpoint \"" + checkpoint + "\"";
             if (!string.IsNullOrEmpty(lora)) args += " --lora " + lora;
+            if (!string.IsNullOrEmpty(dwd)) args += " --dwd-adapter \"" + dwd + "\"";
             args += " --listen 127.0.0.1:" + Port;
 
             ProcessStartInfo si = new ProcessStartInfo(exePath, args);
@@ -79,6 +87,7 @@ namespace TelaStudio
 
             CurrentCheckpoint = checkpoint;
             CurrentLora = lora;
+            CurrentDwd = dwd;
             if (log != null) log("已启动 tela serve（端口 " + Port + "，checkpoint " + checkpoint + "）");
         }
 
