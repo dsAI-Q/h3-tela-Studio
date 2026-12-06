@@ -183,6 +183,49 @@ v0.4.24 起 tela 的 `/v1/videos` 是异步任务：提交后轮询 `/v1/videos/
    以前按 24fps 硬算，填 1 秒实际出 1.63 秒。现在输入时自动对齐并显示真实时长（橙色字），
    日志里也会写一行「时长 3.00 秒 → 对齐成 73 帧（3.04 秒）」。
 
+## 创作者功能（v0.3.0）
+
+tela 0.4.25 新加的四个功能都接进来了。前三个走 HTTP 的引擎参数（不丢 KV 缓存），
+分镜由工具自己编排（tela 的 `--shots` 只在命令行侧，HTTP 没有这个键）。
+
+### 局部重绘（第 5 个页签）
+
+![局部重绘](screenshots/v030_inpaint.png)
+
+1. 选**底图**（要改的那张图，拖进去也行）
+2. 点「**框选生成…**」→ 在图上拖一个框 → 框里的白区就是要重绘的区域
+   （也能反选、设边缘羽化；或者用「已有蒙版」直接给一张黑白图）
+3. 填提示词（描述重绘后应该长什么样）+ 重绘强度（0.4 微调 / 0.6 常规 / 0.9 大改）
+4. 想要人脸更清楚就勾「**人脸修复**」——它会把蒙版区域裁出来放大重绘再贴回
+5. 勾「差分扩散」能让边缘更稳，但慢一点
+
+**注意**：人脸修复也必须有蒙版（tela 的限制：`--facefix requires --mask`）。
+背景默认保留（官方实测未选中区域 58 dB），所以适合换衣服、换脸、去水印、改招牌文字。
+
+实测：832×480 底图 + 400×240 蒙版 + 6 步，一步到位约 26~36 秒。
+
+### RefMod（Ref2VA 页）
+
+RefMod 是官方的「角色调制」文件：把几张参考图**固化成一个小文件**（0.17 MB / 928 tokens），
+之后每次生成都带上它，比每次重编码参考图稳，还能和局部重绘、长视频叠加。
+
+用法：Ref2VA 页 →「生成 RefMod…」→ 加 1~4 张同一角色的图 → 起个英文名 → 生成（实测 0.7 秒）。
+生成后下拉里就能选，强度默认 1.0。
+
+### 分镜（第 6 个页签）
+
+![分镜](screenshots/v030_board.png)
+
+多镜头连着讲一件事：
+
+- 左边「新镜头」加一镜，右边填这一镜的提示词 / 时长 / 首帧 / 参考图 / RefMod
+- 勾「**接上一镜**」= 把上一镜的最后一帧抽出来当这一镜的首帧（自动用 ffmpeg 抽），故事才连得上
+- 生成时按顺序一镜一镜跑，进度条是**整部片**的百分比
+- 跑完自动用 ffmpeg 拼成一个 mp4（先试无损 `-c copy`，不行再重编码）
+- 「导出 storyboard.json」可以给命令行用：`tela render --shots @storyboard.json`
+
+实测：两镜 39+39 帧 / 832×480 / 5 步，52 秒出 3.28 秒成片（h264 + aac，78 帧）。
+
 ## 已经替你处理掉的三个坑
 1. **中文路径会崩**：tela 走 ANSI 读文件，路径里有中文会变成乱码。
    工具会自动把参考图**复制一份到 `data\refs\`（ASCII 名）**再交出去，原图不动，日志里写明转存了哪个。
@@ -290,8 +333,26 @@ tela-Studio.exe --auto-run --mode ref2va ^
   --models "E:\h3-tela\models"
 ```
 
-`--mode` 可选 `ref2va` / `fl2va` / `image`；FL2VA 用 `--first <path>`（`--last` 可空）。
+`--mode` 可选 `ref2va` / `fl2va` / `image` / `viggle` / `inpaint` / `board`；
+FL2VA 用 `--first <path>`（`--last` 可空）。
 跑完自动退出，退出码 0 = 成功。中英文提示词都可以，走的是 Unicode 参数 + JSON。
+
+v0.3.0 新增的无人值守参数：
+
+```bat
+:: 局部重绘
+tela-Studio.exe --auto-run --mode inpaint --canvas 底图.png ^
+  --mask "蒙版.png:feather=12" --denoise 0.6 --facefix ^
+  --prompt "..." --steps 6 --out 出图.png
+
+:: RefMod（Ref2VA 时带上）
+tela-Studio.exe --auto-run --mode ref2va --refs a.png --refmod 角色名:1.0 ...
+
+:: 分镜（storyboard.json 格式和 tela 的 --shots 一样）
+tela-Studio.exe --auto-run --mode board --shots storyboard.json --out 成片.mp4
+```
+
+`--tab <ref2va|fl2va|image|viggle|inpaint|board>` 可以只打开某个页签（不做别的）。
 
 ## 许可
 
