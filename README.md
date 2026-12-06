@@ -81,6 +81,57 @@ Ref2VA 和 FL2VA 各有自己的宽高比复选框。
 
 装好之后整个目录拷到别的电脑就能用，不用再配环境。
 
+### 环境检测（换电脑第一件事）
+
+底部「环境检测」按钮会把整条链路查一遍，**17 项**逐条给结论：
+
+```
+[正常] tela 程序：E:\h3-tela\tela\bin\tela.exe
+[正常] tela 运行文件：tela.dll / h3.dll / cudart / cublasLt 齐全
+[正常] tela 自检：doctor 正常（abi v2）
+[正常] 显卡 / 驱动：RTX 5070 Ti（sm_120）　驱动 CUDA 13.4　运行时 CUDA 12.8
+[正常] CUDA 运行时：tela 包自带 12.8，不用装 CUDA Toolkit
+[正常] 显存：共 15 GB，当前空闲 14 GB
+[正常] VC++ 运行库：vcruntime140 / msvcp140 已装
+[正常] ffmpeg：tools\ffmpeg\bin\ffmpeg.exe
+[正常] 内存：共 47 GB
+[正常] 模型：主权重：找到 3 个 checkpoint
+[正常] 模型：文本编码器 / 视频 VAE / 音频 VAE / 2D 图片 VAE
+[正常] 磁盘空间：剩 381 GB
+[正常] 输出目录：可写
+[正常] 路径：纯英文路径
+```
+
+依据是 tela 官方的 `tela doctor --json`（不看它的说法，直接读它报的字段），
+再加上 tela 不会报告的项：VC++ 运行库、ffmpeg、磁盘空间、输出目录、中文路径。
+
+![环境检测](screenshots/env_dialog.png)
+
+**缺什么点「一键安装缺失项」**：
+
+| 缺的 | 怎么补 |
+|---|---|
+| ffmpeg | 自动下免安装版到 `tools\ffmpeg\bin`（GitHub / gyan 两个源，慢的那个自动跳过），并自动加到 `tela serve` 的 PATH，不用改系统环境变量 |
+| VC++ 运行库 | 自动下 vc_redist 静默装（**会弹一次 UAC，点「是」**） |
+| tela 程序 / 模型 | 打开「下载…」窗口，你点 ①②（36 GB 不会偷偷开始下） |
+| 显卡驱动 | 打开 NVIDIA 驱动下载页（驱动没法静默装） |
+| 中文路径 / 磁盘不足 / 老显卡 | 只能人工处理，界面直接把原因写出来 |
+
+**几个故意这么做的设计**：
+
+- tela 起不来时**不瞎猜**：程序会退回 WMI 查显卡型号和驱动版本，只报事实（「检测到 RTX 3060，驱动 31.0.15.3699」），
+  不会张口就说「驱动太旧」。
+- 缺 **2D 图片 VAE** 会单独列一项：AI 生图缺它会掉回 3D 视频 VAE 并报 400，这是最常见的静帧失败原因。
+- 点「开始生成」时会**预检**：缺关键项先弹窗列清楚，让你选「去装 / 照样跑 / 取消」，不静默失败也不硬拦。
+
+命令行版（排查问题、贴给别人看）：
+
+```bat
+tela-Studio.exe --env                 :: 打印 17 项检测报告，有缺失返回码 1
+tela-Studio.exe --env-fix             :: 把能自动装的（ffmpeg/VC++）装掉，再复检
+tela-Studio.exe --env --tela "E:\tela\bin\tela.exe" --models "E:\h3-tela\models"
+```
+
 ### 多模态参考怎么用
 
 Ref2VA 页有三列列表，拖文件进去会自动按扩展名分流：
@@ -165,7 +216,8 @@ Ref2VA 页勾「按首图宽高比」、FL2VA 页勾「按首帧宽高比」后�
 - 界面关闭时会杀掉 `tela serve`，下次启动要重新加载 6 秒。
 - Image 模式需要单独的 `minimax-h3-image-int4` 权重。
 - 需要 NVIDIA 驱动支持 CUDA 12.8+；tela 包内自带 cublas/cudart，不用装 CUDA Toolkit。
-- `ffmpeg` 需要在 PATH 里（tela 用来封装 mp4）。
+- `ffmpeg` 要在 PATH 里（tela 用它封装 mp4）。没有也没关系：「环境检测」→「一键安装缺失项」
+  会装到程序目录 `tools\ffmpeg\bin`，并自动加到 `tela serve` 的 PATH，不动系统环境变量。
 
 ## 从源码构建
 
@@ -176,13 +228,16 @@ build.cmd
 只要 .NET Framework 4.x 自带的 `csc.exe`。源码：
 
 - `H3Tela.cs`：核心工具（HTTP、路径、内存/显存、中文转存、不覆盖）
-- `ServeHost.cs`：tela serve 进程管理（启动/健康检查/释放显存）
+- `ServeHost.cs`：tela serve 进程管理（启动/健康检查/释放显存/给子进程补 ffmpeg PATH）
 - `MainForm.cs`：界面
+- `EnvCheck.cs`：环境检测判定 + 一键安装（ffmpeg / VC++ / 驱动页）
+- `EnvForm.cs`：环境检测窗口
+- `ModelDownloadForm.cs`：一键下载 tela 程序与模型
 - `SelfTest.cs`：内置回归测试
 - `Program.cs`：入口
 
 ```bat
-tela-Studio.exe --selftest    :: 跑内置自检（18 项）
+tela-Studio.exe --selftest    :: 跑内置自检（44 项）
 ```
 
 ### 无人值守（CLI）
