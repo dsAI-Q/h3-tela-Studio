@@ -179,6 +179,30 @@ namespace TelaStudio
             string v2 = Core.TelaVersion(AppInfo.DefaultTelaExe);
             Check(v1 == v2, "版本读取结果稳定（有缓存）");
 
+            // ---------- v0.3.0：局部重绘 / RefMod / 分镜 ----------
+            // 蒙版后缀：盘符的冒号不能被当成后缀（这条踩过坑，界面直接卡在「蒙版文件不存在：E」）
+            string sfx;
+            string mp1 = Core.SplitMaskSpec(@"E:\h3-tela\data\masks\m.png:feather=12", out sfx);
+            Check(mp1 == @"E:\h3-tela\data\masks\m.png" && sfx == ":feather=12", "蒙版后缀拆得干净（盘符不吃）");
+            string mp2 = Core.SplitMaskSpec(@"E:\h3-tela\data\masks\m.png", out sfx);
+            Check(mp2 == @"E:\h3-tela\data\masks\m.png" && sfx == "", "无后缀的蒙版路径原样返回");
+            string mp3 = Core.SplitMaskSpec(@"E:\m.png:invert:feather=8", out sfx);
+            Check(mp3 == @"E:\m.png" && sfx == ":invert:feather=8", "多段后缀一起保留");
+            Check(Core.SplitMaskSpec("", out sfx) == "" && sfx == "", "空蒙版不崩");
+
+            Shot sh = new Shot();
+            sh.Prompt = "a very long prompt that should be trimmed in the shot list";
+            sh.Frames = 39;
+            Check(sh.Label(0).StartsWith("1. "), "镜头标签带序号");
+            Check(sh.Label(0).Contains("1.6s"), "镜头标签显示秒数");
+            Check(sh.Label(0).Length < 40, "镜头标签不会太长");
+
+            object jsArr = Core.ParseJsonArray("[{\"prompt\":\"a\"},{\"prompt\":\"b\",\"frames\":39}]");
+            object[] shotArr = jsArr as object[];
+            Check(shotArr != null && shotArr.Length == 2, "storyboard.json 解析成数组");
+            Check(Core.ParseJsonArray("not json") == null, "坏 JSON 返回 null");
+
+
             // /v1/images 的返回解析（这条踩过坑：数组不是 object[] 时取不到 b64）
             Dictionary<string, object> imgResp = Core.ParseJson(
                 "{\"created\":1,\"data\":[{\"b64_json\":\"iVBORw0KGgo=\"}],\"tela\":{\"wall_ms\":1234,\"width\":832}}");
