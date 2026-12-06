@@ -189,7 +189,11 @@ namespace TelaStudio
                     try { if (Directory.Exists(telaDir)) Directory.Delete(telaDir, true); } catch { }
                     System.IO.Compression.ZipFile.ExtractToDirectory(zip, telaDir);
                     string exe = Path.Combine(telaDir, "bin", "tela.exe");
-                    Log(File.Exists(exe) ? "完成：" + exe : "解压后没找到 bin\\tela.exe，请检查包结构");
+                    // 打完就报一下版本：让「下到的是不是最新」有个凭据
+                    string ver = File.Exists(exe) ? EnvFixer.RunAndRead(exe, "--version", 15000) : "";
+                    Log(File.Exists(exe)
+                        ? "完成：" + exe + (ver.Length > 0 ? "　（" + ver + "）" : "")
+                        : "解压后没找到 bin\\tela.exe，请检查包结构");
                     try { File.Delete(zip); } catch { }
                 }
                 catch (Exception ex) { Log("失败：" + ex.Message); }
