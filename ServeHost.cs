@@ -13,6 +13,17 @@ namespace TelaStudio
         public string CurrentCheckpoint = "";
         public string CurrentLora = "";
         public string LogPath = "";
+        public string Version = "";          // tela 版本（从 /health 读，如 0.4.27）
+        bool v1Usable = true;
+
+        /// <summary>v0.4.24 起才有 /v1/videos + /v1/images/generations；老内核继续走 /render。</summary>
+        public bool SupportsV1
+        {
+            get { return v1Usable && Core.VersionAtLeast(Version, "0.4.24"); }
+        }
+
+        /// <summary>v1 调用撞上 404 时降级，本次进程内不再试。</summary>
+        public void DisableV1() { v1Usable = false; }
 
         public bool IsRunning
         {
@@ -24,6 +35,7 @@ namespace TelaStudio
         {
             Stop();
             Port = string.IsNullOrEmpty(port) ? AppInfo.DefaultPort : port;
+            Version = "";
             LogPath = Path.Combine(AppInfo.DataDir, "serve.log");
             try { if (File.Exists(LogPath)) File.Delete(LogPath); } catch { }
 
@@ -81,7 +93,9 @@ namespace TelaStudio
                 System.Collections.Generic.Dictionary<string, object> h = Core.Health(Port);
                 if (Core.IsReady(h))
                 {
-                    if (log != null) log("tela serve 就绪（" + Core.GetStr(h, "gpu") + "，显存空闲 " + Core.GetLong(h, "vram_free_mb") + " MB）");
+                    Version = Core.GetStr(h, "version");
+                    if (log != null) log("tela serve 就绪（" + Core.GetStr(h, "gpu") + "，显存空闲 " + Core.GetLong(h, "vram_free_mb") + " MB）"
+                        + (Version.Length > 0 ? "　tela " + Version : ""));
                     return true;
                 }
                 Thread.Sleep(1000);
