@@ -23,6 +23,9 @@ namespace TelaStudio
         TextBox txtPromptRef, txtPromptFL, txtPromptImg;
         ListBox lstRefs, lstRefVideos, lstRefAudios;
         TextBox txtFirst, txtLast;
+        RadioButton rbT2I, rbImgEdit;
+        ListBox lstImgRefs;
+        Button btnAddImgRef, btnClearImgRef;
         Button btnAddRef, btnClearRef, btnAddVideo, btnClearVideo, btnAddAudio, btnClearAudio, btnPickFirst, btnPickLast;
         Label lblRefHint;
 
@@ -30,7 +33,7 @@ namespace TelaStudio
         NumericUpDown numW, numH, numSec, numSteps, numSeed, numVram;
         NumericUpDown numCfg, numCrf;
         ComboBox cboLora, cboCkpt, cboSampler, cboQuality;
-        Label lblFps, lblLoraHint;
+        Label lblFps, lblLoraHint, lblSec;
         CheckBox chkAspectRef, chkAspectFL;
 
         // 输出与日志
@@ -252,7 +255,7 @@ namespace TelaStudio
             r1.SetBounds(12, 6, 900, 20);
             tabRef.Controls.Add(r1);
             txtPromptRef = MakePrompt();
-            txtPromptRef.SetBounds(12, 26, 996, 108);
+            txtPromptRef.SetBounds(12, 26, 996, 92);
             tabRef.Controls.Add(txtPromptRef);
 
             // ---- 三个列表：图 / 视频 / 音频 ----
@@ -262,15 +265,15 @@ namespace TelaStudio
             {
                 Label h = new Label();
                 h.Text = heads[i];
-                h.SetBounds(xs[i], 142, 300, 20);
+                h.SetBounds(xs[i], 124, 300, 20);
                 tabRef.Controls.Add(h);
             }
 
-            lstRefs = MakeRefList(xs[0], 160, "图");
-            lstRefVideos = MakeRefList(xs[1], 160, "视频");
-            lstRefAudios = MakeRefList(xs[2], 160, "音频");
+            lstRefs = MakeRefList(xs[0], 142, "图");
+            lstRefVideos = MakeRefList(xs[1], 142, "视频");
+            lstRefAudios = MakeRefList(xs[2], 142, "音频");
 
-            btnAddRef = MakeRefBtn("添加…", xs[0], 250, delegate
+            btnAddRef = MakeRefBtn("添加…", xs[0], 222, delegate
             {
                 OpenFileDialog d = new OpenFileDialog();
                 d.Filter = "图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp";
@@ -278,9 +281,9 @@ namespace TelaStudio
                 d.Title = "选择参考图（第一张是 <Picture 1>）";
                 if (d.ShowDialog(this) == DialogResult.OK) foreach (string f in d.FileNames) AddRef(f);
             });
-            btnClearRef = MakeRefBtn("清空", xs[0] + 84, 250, delegate { lstRefs.Items.Clear(); RefreshRefHint(); });
+            btnClearRef = MakeRefBtn("清空", xs[0] + 84, 222, delegate { lstRefs.Items.Clear(); RefreshRefHint(); });
 
-            btnAddVideo = MakeRefBtn("添加…", xs[1], 250, delegate
+            btnAddVideo = MakeRefBtn("添加…", xs[1], 222, delegate
             {
                 OpenFileDialog d = new OpenFileDialog();
                 d.Filter = "视频|*.mp4;*.webm;*.mov;*.mkv|所有文件|*.*";
@@ -288,9 +291,9 @@ namespace TelaStudio
                 d.Title = "选择参考视频（第一段是 <Video 1>）";
                 if (d.ShowDialog(this) == DialogResult.OK) foreach (string f in d.FileNames) AddRefVideo(f);
             });
-            btnClearVideo = MakeRefBtn("清空", xs[1] + 84, 250, delegate { lstRefVideos.Items.Clear(); RefreshRefHint(); });
+            btnClearVideo = MakeRefBtn("清空", xs[1] + 84, 222, delegate { lstRefVideos.Items.Clear(); RefreshRefHint(); });
 
-            btnAddAudio = MakeRefBtn("添加…", xs[2], 250, delegate
+            btnAddAudio = MakeRefBtn("添加…", xs[2], 222, delegate
             {
                 OpenFileDialog d = new OpenFileDialog();
                 d.Filter = "音频|*.wav;*.mp3;*.m4a;*.flac;*.ogg|所有文件|*.*";
@@ -298,13 +301,18 @@ namespace TelaStudio
                 d.Title = "选择参考音频（第一段是 <Audio 1>）";
                 if (d.ShowDialog(this) == DialogResult.OK) foreach (string f in d.FileNames) AddRefAudio(f);
             });
-            btnClearAudio = MakeRefBtn("清空", xs[2] + 84, 250, delegate { lstRefAudios.Items.Clear(); RefreshRefHint(); });
+            btnClearAudio = MakeRefBtn("清空", xs[2] + 84, 222, delegate { lstRefAudios.Items.Clear(); RefreshRefHint(); });
 
             lblRefHint = new Label();
             lblRefHint.Text = "中文路径会自动转存副本，原图/原视频不动";
             lblRefHint.ForeColor = Color.Gray;
-            lblRefHint.SetBounds(12, 282, 996, 20);
+            lblRefHint.SetBounds(12, 254, 996, 20);
             tabRef.Controls.Add(lblRefHint);
+
+            chkAspectRef = new CheckBox();
+            chkAspectRef.Text = "按首图宽高比（总像素不变，自动对齐 32）";
+            chkAspectRef.SetBounds(12, 276, 660, 24);
+            tabRef.Controls.Add(chkAspectRef);
 
             // FL2VA
             tabFL = new TabPage("首尾帧 FL2VA");
@@ -348,22 +356,95 @@ namespace TelaStudio
             f4.ForeColor = Color.Gray; f4.SetBounds(12, 246, 660, 20);
             tabFL.Controls.Add(f4);
 
-            // Image
-            tabImg = new TabPage("静帧 Image");
+            chkAspectFL = new CheckBox();
+            chkAspectFL.Text = "按首帧宽高比（总像素不变，自动对齐 32）";
+            chkAspectFL.SetBounds(12, 268, 660, 24);
+            tabFL.Controls.Add(chkAspectFL);
+
+            // AI 生图（文生图 / 图像编辑）
+            tabImg = new TabPage("AI 生图");
             tabImg.BackColor = Color.White;
             tabs.TabPages.Add(tabImg);
 
-            Label i1 = new Label(); i1.Text = "提示词"; i1.SetBounds(12, 8, 300, 20);
+            Label i1 = new Label();
+            i1.Text = "提示词（中文可用）";
+            i1.SetBounds(12, 6, 600, 20);
             tabImg.Controls.Add(i1);
             txtPromptImg = MakePrompt();
-            txtPromptImg.SetBounds(12, 30, 660, 170);
+            txtPromptImg.SetBounds(12, 26, 996, 108);
             tabImg.Controls.Add(txtPromptImg);
 
+            rbT2I = new RadioButton();
+            rbT2I.Text = "文生图（只给提示词）";
+            rbT2I.SetBounds(12, 142, 260, 24);
+            rbT2I.Checked = true;
+            rbT2I.CheckedChanged += delegate { SyncImgMode(); };
+            tabImg.Controls.Add(rbT2I);
+
+            rbImgEdit = new RadioButton();
+            rbImgEdit.Text = "图像编辑（给参考图，按提示词改）";
+            rbImgEdit.SetBounds(290, 142, 360, 24);
+            rbImgEdit.CheckedChanged += delegate { SyncImgMode(); };
+            tabImg.Controls.Add(rbImgEdit);
+
             Label i2 = new Label();
-            i2.Text = "静帧模式需要一个 Image checkpoint（minimax-h3-image-int4），\r\n还没下的话先别选这个页签。";
-            i2.ForeColor = Color.Gray;
-            i2.SetBounds(12, 208, 660, 40);
+            i2.Text = "参考图（图像编辑用，最多 4 张；第一张是 <Picture 1>）";
+            i2.SetBounds(12, 172, 600, 20);
             tabImg.Controls.Add(i2);
+            lstImgRefs = new ListBox();
+            lstImgRefs.SetBounds(12, 194, 500, 96);
+            lstImgRefs.HorizontalScrollbar = true;
+            lstImgRefs.AllowDrop = true;
+            lstImgRefs.DragEnter += delegate(object s, DragEventArgs e)
+            { e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; };
+            lstImgRefs.DragDrop += delegate(object s, DragEventArgs e)
+            {
+                string[] fs = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (fs != null) foreach (string f in fs) AddImgRef(f);
+            };
+            tabImg.Controls.Add(lstImgRefs);
+
+            btnAddImgRef = new Button();
+            btnAddImgRef.Text = "添加…";
+            btnAddImgRef.SetBounds(12, 296, 80, 26);
+            btnAddImgRef.Click += delegate
+            {
+                OpenFileDialog d = new OpenFileDialog();
+                d.Filter = "图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp";
+                d.Multiselect = true;
+                d.Title = "选择参考图";
+                if (d.ShowDialog(this) == DialogResult.OK) foreach (string f in d.FileNames) AddImgRef(f);
+            };
+            tabImg.Controls.Add(btnAddImgRef);
+
+            btnClearImgRef = new Button();
+            btnClearImgRef.Text = "清空";
+            btnClearImgRef.SetBounds(96, 296, 70, 26);
+            btnClearImgRef.Click += delegate { lstImgRefs.Items.Clear(); };
+            tabImg.Controls.Add(btnClearImgRef);
+
+            Label i3 = new Label();
+            i3.Text = "文生图建议用 image checkpoint（minimax-h3-image-int4）；图像编辑用 ref2va 也出图。";
+            i3.ForeColor = Color.Gray;
+            i3.SetBounds(520, 200, 480, 40);
+            tabImg.Controls.Add(i3);
+
+            SyncImgMode();
+        }
+
+        void SyncImgMode()
+        {
+            if (lstImgRefs == null) return;
+            bool edit = rbImgEdit != null && rbImgEdit.Checked;
+            lstImgRefs.Enabled = edit;
+            btnAddImgRef.Enabled = edit;
+            btnClearImgRef.Enabled = edit;
+        }
+
+        void AddImgRef(string f)
+        {
+            if (lstImgRefs.Items.Count >= 4) { Log("图像编辑参考图最多 4 张"); return; }
+            lstImgRefs.Items.Add(f);
         }
 
         TextBox MakePrompt()
@@ -455,7 +536,7 @@ namespace TelaStudio
             Label x = new Label(); x.Text = "×"; x.SetBounds(144, y, 16, 20); p.Controls.Add(x);
             numH = MkNum(p, 162, y - 3, 70, 64, 2048, 32, 480);
 
-            MkLabel(p, "时长(秒)", 250, y);
+            lblSec = MkLabel(p, "时长(秒)", 250, y);
             numSec = MkNum(p, 316, y - 3, 70, 0.25m, 40m, 0.25m, 2m);
             numSec.DecimalPlaces = 2;
             lblFps = new Label();
@@ -515,22 +596,22 @@ namespace TelaStudio
             y = 112;
             MkLabel(p, "采样器", 10, y);
             cboSampler = new ComboBox();
-            cboSampler.SetBounds(80, y - 3, 110, 24);
+            cboSampler.SetBounds(68, y - 3, 104, 24);
             cboSampler.DropDownStyle = ComboBoxStyle.DropDownList;
-            cboSampler.Items.AddRange(new object[] { "lcm（少步快速）", "euler（质量更好）", "piflow（pi-H3）" });
+            cboSampler.Items.AddRange(new object[] { "lcm 快速", "euler 质量", "piflow" });
             cboSampler.SelectedIndex = 0;
             p.Controls.Add(cboSampler);
 
-            MkLabel(p, "CFG", 210, y);
-            numCfg = MkNum(p, 250, y - 3, 60, 1m, 20m, 0.5m, 1m);
+            MkLabel(p, "CFG", 180, y);
+            numCfg = MkNum(p, 216, y - 3, 52, 1m, 20m, 0.5m, 1m);
             numCfg.DecimalPlaces = 1;
 
-            MkLabel(p, "画质CRF", 330, y);
-            numCrf = MkNum(p, 400, y - 3, 55, 0, 51, 1, 16);
+            MkLabel(p, "CRF", 278, y);
+            numCrf = MkNum(p, 312, y - 3, 50, 0, 51, 1, 16);
 
-            MkLabel(p, "质量档", 478, y);
+            MkLabel(p, "质量档", 372, y);
             cboQuality = new ComboBox();
-            cboQuality.SetBounds(536, y - 3, 220, 24);
+            cboQuality.SetBounds(424, y - 3, 230, 24);
             cboQuality.DropDownStyle = ComboBoxStyle.DropDownList;
             cboQuality.Items.AddRange(new object[] {
                 "自定义",
@@ -545,19 +626,8 @@ namespace TelaStudio
             Label qh = new Label();
             qh.Text = "有重影 → 用「质量档」";
             qh.ForeColor = Color.Gray;
-            qh.SetBounds(772, y, 200, 20);
+            qh.SetBounds(662, y, 200, 20);
             p.Controls.Add(qh);
-
-            // ---- 第 5 行：宽高比 ----
-            chkAspectRef = new CheckBox();
-            chkAspectRef.Text = "Ref2VA 按首图宽高比（总像素不变，对齐 32）";
-            chkAspectRef.SetBounds(10, 158, 320, 24);
-            p.Controls.Add(chkAspectRef);
-
-            chkAspectFL = new CheckBox();
-            chkAspectFL.Text = "FL2VA 按首帧宽高比（总像素不变，对齐 32）";
-            chkAspectFL.SetBounds(350, 158, 320, 24);
-            p.Controls.Add(chkAspectFL);
 
             AddStretch(p, StretchMode.W);
             AddStretch(cboLora, StretchMode.W);
@@ -806,9 +876,19 @@ namespace TelaStudio
             };
             f.Controls.Add(btnCancel);
 
+            Button btnDl = new Button();
+            btnDl.Text = "下载…";
+            btnDl.SetBounds(326, 10, 76, 34);
+            btnDl.Click += delegate
+            {
+                using (ModelDownloadForm dlg = new ModelDownloadForm()) dlg.ShowDialog(this);
+                RefreshResources();
+            };
+            f.Controls.Add(btnDl);
+
             btnFree = new Button();
             btnFree.Text = "释放显存";
-            btnFree.SetBounds(228, 10, 90, 34);
+            btnFree.SetBounds(410, 10, 90, 34);
             btnFree.Click += delegate
             {
                 if (serve.Free()) Log("已请求 tela 释放显存");
@@ -817,7 +897,7 @@ namespace TelaStudio
             f.Controls.Add(btnFree);
 
             bar = new ProgressBar();
-            bar.SetBounds(330, 16, 300, 22);
+            bar.SetBounds(414, 16, 240, 22);
             bar.Style = ProgressBarStyle.Marquee;
             bar.MarqueeAnimationSpeed = 0;
             f.Controls.Add(bar);
@@ -897,7 +977,12 @@ namespace TelaStudio
 
         void SyncMode()
         {
-            if (tabs.SelectedIndex == 0) { lblRefHint.Text = "Ref2VA：参考图作为 <Picture 1..N>"; }
+            if (lblSec == null) return;
+            // AI 生图没有时长概念，把「时长(秒)」那组藏起来
+            bool video = tabs.SelectedIndex != 2;
+            lblSec.Visible = video;
+            numSec.Visible = video;
+            lblFps.Visible = video;
         }
 
         // ---------------- 生成 ----------------
@@ -926,6 +1011,13 @@ namespace TelaStudio
                 else if (AutoMode == "image")
                 {
                     if (AutoPrompt.Length > 0) txtPromptImg.Text = AutoPrompt;
+                    // 给了参考图就走图像编辑
+                    if (AutoRefs != null && AutoRefs.Length > 0)
+                    {
+                        rbImgEdit.Checked = true;
+                        foreach (string r in AutoRefs) if (r.Length > 0) lstImgRefs.Items.Add(r);
+                        SyncImgMode();
+                    }
                 }
                 else
                 {
@@ -1056,6 +1148,17 @@ namespace TelaStudio
                 j.LastFrame = txtLast.Text.Trim();
                 if (j.LastFrame.Length > 0 && !File.Exists(j.LastFrame)) { MessageBox.Show(this, "尾帧文件不存在", "提示"); return null; }
             }
+            else if (j.Mode == "image")
+            {
+                // AI 生图：图像编辑时带参考图，文生图就空着
+                bool edit = rbImgEdit != null && rbImgEdit.Checked;
+                if (edit)
+                {
+                    foreach (object o in lstImgRefs.Items) j.Refs.Add(o.ToString());
+                    if (j.Refs.Count == 0)
+                    { MessageBox.Show(this, "图像编辑至少要给一张参考图", "提示"); return null; }
+                }
+            }
             j.Width = (int)numW.Value;
             j.Height = (int)numH.Value;
 
@@ -1072,7 +1175,7 @@ namespace TelaStudio
                 if (ApplyAspect(j.FirstFrame, j.Width, j.Height, out w, out h))
                 { j.Width = w; j.Height = h; numW.Value = w; numH.Value = h; }
             }
-            j.Frames = (int)Math.Round((double)numSec.Value * 24);
+            j.Frames = j.Mode == "image" ? 1 : (int)Math.Round((double)numSec.Value * 24);
             j.Steps = (int)numSteps.Value;
             j.Sampler = SamplerName();
             j.Cfg = (double)numCfg.Value;
@@ -1128,7 +1231,8 @@ namespace TelaStudio
                 body["out"] = job.OutputPath;
                 if (job.Mode == "image")
                 {
-                    body["refs"] = refs.ToArray();
+                    if (refs.Count > 0) body["refs"] = refs.ToArray();
+                    body["frames"] = 1;
                 }
                 else
                 {
