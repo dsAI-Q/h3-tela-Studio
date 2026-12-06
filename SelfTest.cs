@@ -216,6 +216,15 @@ namespace TelaStudio
             Core.ResolutionFor(0, 0, 0, 32, out rw, out rh);
             Check(rw > 0 && rh > 0, "非法比例回落到默认值不崩");
 
+            // 百万像素不设区间：文生图最高 16 MP
+            Core.ResolutionFor(1, 1, 16.0, 32, out rw, out rh);
+            Check(rw == 4000 && rh == 4000, "1:1 + 16MP → 4000×4000");
+            Check(rw <= 8192 && rh <= 8192, "16MP 不会超过 8192 上限");
+            Core.ResolutionFor(16, 9, 16.0, 32, out rw, out rh);
+            Check(Math.Abs(rw * rh / 1000000.0 - 16.0) < 0.6, "16:9 + 16MP ≈ 16 百万像素");
+            Core.ResolutionFor(1, 1, 0.01, 32, out rw, out rh);
+            Check(rw >= 32 && rw % 32 == 0, "0.01MP 也给出合法尺寸");
+
             // ---------- v0.3.1：资源自限 ----------
             Check(Core.AutoRamLimitMb() == 0 || Core.AutoRamLimitMb() >= 2048, "内存上限要么 0（读不到）要么 ≥2GB");
             long am = Core.AvailPhysMB(), tm = Core.TotalPhysMB();
