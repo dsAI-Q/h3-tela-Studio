@@ -40,6 +40,14 @@ namespace TelaStudio
             si.RedirectStandardError = true;
             si.RedirectStandardInput = true;
 
+            // 便携版 ffmpeg（tools\ffmpeg\bin）要能被 tela 找到，否则封装不了 mp4
+            string ffDir = EnvFixer.FfmpegDirForPath();
+            if (ffDir != null)
+            {
+                string oldPath = si.EnvironmentVariables["PATH"];
+                si.EnvironmentVariables["PATH"] = ffDir + ";" + (oldPath == null ? "" : oldPath);
+            }
+
             proc = new Process();
             proc.StartInfo = si;
             proc.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) AppendLog(e.Data); };
