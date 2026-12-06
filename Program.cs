@@ -82,7 +82,16 @@ namespace TelaStudio
             if (tabOpt.Length > 0) form.ShowTab(tabOpt);
 
             bool created;
-            using (Mutex mutex = new Mutex(true, "tela-Studio_SingleInstance_v1", out created))
+            // 开发用：exe 名字带 .next 时用独立的单例名，主程序正在跑也能并行开一个测界面
+            string mutexName = "tela-Studio_SingleInstance_v1";
+            try
+            {
+                if (System.IO.Path.GetFileName(System.Reflection.Assembly.GetExecutingAssembly().Location)
+                    .IndexOf(".next", StringComparison.OrdinalIgnoreCase) >= 0)
+                    mutexName += "_next";
+            }
+            catch { }
+            using (Mutex mutex = new Mutex(true, mutexName, out created))
             {
                 if (!created)
                 {
@@ -158,6 +167,9 @@ namespace TelaStudio
             f.AutoDiffDiff = HasFlag(a, "--diff-diffusion");
             f.AutoRefMod = Arg(a, "--refmod", "");
             f.AutoShotsFile = Arg(a, "--shots", "");
+            f.AutoAspect = Arg(a, "--aspect", "");
+            double dMP;
+            if (double.TryParse(Arg(a, "--mp", "0"), out dMP)) f.AutoMP = dMP;
 
             string tela = Arg(a, "--tela", "");
             string models = Arg(a, "--models", "");
