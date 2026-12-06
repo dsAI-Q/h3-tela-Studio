@@ -62,6 +62,10 @@ namespace TelaStudio
             f.AutoPrompt = Arg(a, "--prompt", "");
             string refs = Arg(a, "--refs", "");
             f.AutoRefs = refs.Length == 0 ? new string[0] : refs.Split(';');
+            string rv = Arg(a, "--refvideos", "");
+            f.AutoRefVideos = rv.Length == 0 ? new string[0] : rv.Split(';');
+            string ra = Arg(a, "--refaudios", "");
+            f.AutoRefAudios = ra.Length == 0 ? new string[0] : ra.Split(';');
             f.AutoFirst = Arg(a, "--first", "");
             f.AutoLast = Arg(a, "--last", "");
             int v;
