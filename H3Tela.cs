@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.4.2";
+        public const string Version = "0.4.3";
         public const string Title = "大圣Ai · tela-Studio";
         public const string DefaultPort = "8765";
 
@@ -127,6 +127,7 @@ namespace TelaStudio
     public class RenderJob
     {
         public string Mode = "ref2va";          // ref2va | fl2va | image
+        public bool TextOnly;                   // ref2va 页一张参考都没选 = 文生视频（T2VA）
         public string Prompt = "";
         public List<string> Refs = new List<string>();      // Ref2VA 参考图（最多 9）
         public List<string> RefVideos = new List<string>(); // 参考视频（最多 3，含音频轨）
