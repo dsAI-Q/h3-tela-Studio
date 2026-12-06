@@ -88,7 +88,7 @@ namespace TelaStudio
             lblHint = new Label();
             lblHint.SetBounds(20, pic.Bottom + 8, 740, 22);
             lblHint.ForeColor = Color.FromArgb(60, 80, 80);
-            lblHint.Text = "在图上拖一个框，框里的内容会被重新生成";
+            lblHint.Text = "在图上拖一个框，框里的内容会被重新生成。加帽子/发饰时，框要往头顶上方多留一圈空间";
             Controls.Add(lblHint);
 
             chkInvert = new CheckBox();
