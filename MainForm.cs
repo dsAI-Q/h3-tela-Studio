@@ -402,6 +402,7 @@ namespace TelaStudio
             lblRefHint.ForeColor = Color.Gray;
             lblRefHint.SetBounds(12, 254, 996, 20);
             tabRef.Controls.Add(lblRefHint);
+            RefreshRefHint();   // 启动时就要显示「没选参考＝文生视频」
 
             chkAspectRef = new CheckBox();
             chkAspectRef.Text = "按首图宽高比（总像素不变，自动对齐 32）";
@@ -1203,8 +1204,17 @@ namespace TelaStudio
         void RefreshRefHint()
         {
             if (lblRefHint == null) return;
-            lblRefHint.Text = "图 " + lstRefs.Items.Count + " / 9　视频 " + lstRefVideos.Items.Count
-                + " / 3　音频 " + lstRefAudios.Items.Count + " / 3　（中文路径自动转存副本，原文件不动）";
+            int ni = lstRefs.Items.Count, nv = lstRefVideos.Items.Count, na = lstRefAudios.Items.Count;
+            if (ni + nv + na == 0)
+            {
+                // 一张参考都不给 = 文生视频（T2VA），不需要参考图
+                lblRefHint.Text = "图 0 / 9　视频 0 / 3　音频 0 / 3　→ 不选参考就是文生视频（T2VA），只写提示词就行";
+            }
+            else
+            {
+                lblRefHint.Text = "图 " + ni + " / 9　视频 " + nv + " / 3　音频 " + na + " / 3"
+                    + "　（中文路径自动转存副本，原文件不动）";
+            }
         }
 
         // ---------------- 参数 ----------------
@@ -2322,8 +2332,8 @@ namespace TelaStudio
                 foreach (object o in lstRefs.Items) j.Refs.Add(o.ToString());
                 foreach (object o in lstRefVideos.Items) j.RefVideos.Add(o.ToString());
                 foreach (object o in lstRefAudios.Items) j.RefAudios.Add(o.ToString());
-                if (j.Refs.Count + j.RefVideos.Count + j.RefAudios.Count == 0)
-                { MessageBox.Show(this, "Ref2VA 至少要给一张参考图、一段参考视频或一段参考音频", "提示"); return null; }
+                // 一张参考都没有 = 文生视频（T2VA），不再拦着不让跑
+                if (j.Refs.Count + j.RefVideos.Count + j.RefAudios.Count == 0) j.TextOnly = true;
             }
             else if (j.Mode == "fl2va")
             {
@@ -2579,6 +2589,7 @@ namespace TelaStudio
 
                 Dictionary<string, object> body = new Dictionary<string, object>();
                 body["prompt"] = job.Prompt;
+                if (job.TextOnly) Log("没选参考 → 按文生视频（T2VA）提交：只发提示词，不带 refs");
                 body["size"] = job.Width + "x" + job.Height;
                 if (job.Mode == "viggle")
                 {
@@ -2596,7 +2607,8 @@ namespace TelaStudio
                 }
                 else
                 {
-                    if (job.Mode == "ref2va") body["refs"] = refs.ToArray();
+                    // 空 refs 不要发：不发 refs 就是文生视频（T2VA），发了空数组反而可能被引擎当非法参数
+                    if (job.Mode == "ref2va" && refs.Count > 0) body["refs"] = refs.ToArray();
                     if (job.Mode == "fl2va") { body["first_frame"] = first; if (last.Length > 0) body["last_frame"] = last; }
                     body["frames"] = job.Frames;
                     body["steps"] = job.Steps;
