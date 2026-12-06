@@ -558,8 +558,8 @@ namespace TelaStudio
 
             SyncImgMode();
 
-            // ---------------- Viggle 重制 ----------------
-            tabViggle = new TabPage("Viggle 重制");
+            // ---------------- Viggle 视频编辑 ----------------
+            tabViggle = new TabPage("Viggle 视频编辑");
             tabViggle.BackColor = Color.White;
             tabs.TabPages.Add(tabViggle);
 
@@ -2295,8 +2295,8 @@ namespace TelaStudio
                         {
                             Log("tela 原文：requires ':fold' on an INT8/BF16 base checkpoint"
                                 + "；而 --dwd-adapter 自己也要 fold → INT4 权重上两边都走不通。");
-                            Finish(false, "pi-H3 DWD 适配器不能配 INT4 权重：要用它得换 INT8/BF16 基底，"
-                                + "或者把 LoRA 选回「（不挂 LoRA）」");
+                            Finish(false, "pi-H3 DWD 适配器不能配 INT4 权重：要用它得换 INT8/BF16 基底"
+                                + "（Viggle 视频编辑页用的就是 INT8，切过去再选它就行），或者把 LoRA 选回「（不挂 LoRA）」");
                             return;
                         }
                     }
