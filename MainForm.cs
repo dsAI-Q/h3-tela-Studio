@@ -678,11 +678,15 @@ namespace TelaStudio
 
         // ---------------- 第 5 页签：局部重绘 / 人脸修复 ----------------
 
+        /// <summary>局部重绘页签是否显示。用户反馈「功能不好用，先隐藏」（v0.4.2 起为 false）。
+        /// 代码和页面都留着，改回 true 就重新出现，不用恢复别的。</summary>
+        public static readonly bool InpaintTabVisible = false;
+
         void BuildInpaintTab()
         {
             tabInpaint = new TabPage("局部重绘");
             tabInpaint.BackColor = Color.White;
-            tabs.TabPages.Add(tabInpaint);
+            if (InpaintTabVisible) tabs.TabPages.Add(tabInpaint);
 
             Label c1 = new Label();
             c1.Text = "底图（要改的图，必填；拖进来也行）";
@@ -952,15 +956,32 @@ namespace TelaStudio
 
         string CurrentMode()
         {
-            switch (tabs.SelectedIndex)
+            // 按页签对象认，不按序号：局部重绘页签隐藏后序号会整体前移
+            TabPage t = tabs.SelectedTab;
+            if (t == tabFL) return "fl2va";
+            if (t == tabImg) return "image";
+            if (t == tabViggle) return "viggle";
+            if (t == tabInpaint) return "inpaint";
+            if (t == tabBoard) return "board";
+            return "ref2va";
+        }
+
+        /// <summary>按名字切页签；页签没显示（如局部重绘）就返回 false，不做任何事。</summary>
+        bool SelectTab(string name)
+        {
+            TabPage tp = null;
+            switch ((name ?? "").ToLowerInvariant())
             {
-                case 0: return "ref2va";
-                case 1: return "fl2va";
-                case 2: return "image";
-                case 3: return "viggle";
-                case 4: return "inpaint";
-                default: return "board";
+                case "ref2va": tp = tabRef; break;
+                case "fl2va": tp = tabFL; break;
+                case "image": tp = tabImg; break;
+                case "viggle": tp = tabViggle; break;
+                case "inpaint": tp = tabInpaint; break;
+                case "board": tp = tabBoard; break;
             }
+            if (tp == null || !tabs.TabPages.Contains(tp)) return false;
+            tabs.SelectedTab = tp;
+            return true;
         }
 
         void RefreshShotList()
@@ -2004,23 +2025,15 @@ namespace TelaStudio
         /// <summary>给 --tab 用：启动时停在指定页签（不做别的）。</summary>
         public void ShowTab(string name)
         {
-            switch ((name ?? "").ToLowerInvariant())
-            {
-                case "ref2va": tabs.SelectedIndex = 0; break;
-                case "fl2va": tabs.SelectedIndex = 1; break;
-                case "image": tabs.SelectedIndex = 2; break;
-                case "viggle": tabs.SelectedIndex = 3; break;
-                case "inpaint": tabs.SelectedIndex = 4; break;
-                case "board": tabs.SelectedIndex = 5; break;
-            }
+            SelectTab(name);
             SyncMode();
         }
 
         /// <summary>给 --print-preset 用：把当前这几项参数打成一行，方便回归验证。</summary>
         public string DiagPreset()
         {
-            return string.Format("quality={0} sampler={1} steps={2} cfg={3} crf={4} denoise={5} diff={6}",
-                cboQuality.SelectedIndex, cboSampler.SelectedIndex, (int)numSteps.Value,
+            return string.Format("mode={0} quality={1} sampler={2} steps={3} cfg={4} crf={5} denoise={6} diff={7}",
+                CurrentMode(), cboQuality.SelectedIndex, cboSampler.SelectedIndex, (int)numSteps.Value,
                 numCfg.Value.ToString("0.0"), (int)numCrf.Value,
                 numDenoise.Value.ToString("0.00"), chkDiffDiff.Checked);
         }
@@ -2036,12 +2049,12 @@ namespace TelaStudio
         {
             try
             {
-                if (AutoMode == "fl2va") tabs.SelectedIndex = 1;
-                else if (AutoMode == "image") tabs.SelectedIndex = 2;
-                else if (AutoMode == "viggle") tabs.SelectedIndex = 3;
-                else if (AutoMode == "inpaint") tabs.SelectedIndex = 4;
-                else if (AutoMode == "board") tabs.SelectedIndex = 5;
-                else tabs.SelectedIndex = 0;
+                if (AutoMode == "fl2va") SelectTab("fl2va");
+                else if (AutoMode == "image") SelectTab("image");
+                else if (AutoMode == "viggle") SelectTab("viggle");
+                else if (AutoMode == "inpaint") SelectTab("inpaint");
+                else if (AutoMode == "board") SelectTab("board");
+                else SelectTab("ref2va");
 
                 if (AutoMode == "inpaint")
                 {
@@ -2238,7 +2251,7 @@ namespace TelaStudio
         /// <summary>生成前的环境预检。返回 false = 先别跑。</summary>
         bool EnvPreflight(string modelsDir)
         {
-            bool imageMode = tabs.SelectedIndex == 2;
+            bool imageMode = CurrentMode() == "image";
             if (imageMode && !HasImageVae(modelsDir))
                 Log("提示：没找到 2D 图片 VAE（vae\\minimax_h3_image_vae_fp16.safetensors）。" +
                     "AI 生图会掉回 3D 视频 VAE，很可能报 400；用「环境检测」→「一键安装缺失项」补。");
