@@ -579,6 +579,10 @@ namespace TelaStudio
             rbVigEdit.SetBounds(400, 6, 340, 22);
             tabViggle.Controls.Add(rbVigEdit);
 
+            // 两个都建好之后再挂事件（顺序错了会空引用，进程直接崩）
+            rbVigSwap.CheckedChanged += delegate { if (rbVigSwap.Checked) SyncCheckpointToMode(); };
+            rbVigEdit.CheckedChanged += delegate { if (rbVigEdit.Checked) SyncCheckpointToMode(); };
+
             Label v2 = new Label();
             v2.Text = "源视频（必填，带动作/表情的那段）";
             v2.SetBounds(12, 34, 400, 20);
@@ -1493,8 +1497,12 @@ namespace TelaStudio
             }
             if (Core.IsDwdAdapter(s))
             {
-                lblLoraHint.Text = "DWD 适配器：走 --dwd-adapter，采样器 piflow / " + Core.DwdSteps(s) + " 步";
+                int steps = Core.DwdSteps(s);
+                lblLoraHint.Text = "DWD 适配器：走 --dwd-adapter，采样器 piflow / " + steps + " 步（已自动改好）";
                 lblLoraHint.ForeColor = Color.FromArgb(190, 120, 0);
+                // 界面上的采样器/步数也跟着改，别让人看到「5 步」却按 2 步跑
+                if (cboSampler != null) cboSampler.SelectedIndex = 2;   // piflow
+                if (numSteps != null) numSteps.Value = steps;
                 return;
             }
             lblLoraHint.Text = ":branch 挂载（自动）";
@@ -1840,6 +1848,23 @@ namespace TelaStudio
             lblSec.Visible = video;
             numSec.Visible = video;
             lblFps.Visible = video;
+            SyncCheckpointToMode();
+        }
+
+        /// <summary>
+        /// 让「模型」下拉显示真正会被用的那个权重。
+        /// 权重其实是按页签自动选的（Viggle 用 viggle_remake_*，局部重绘用 image），
+        /// 以前下拉不跟着变，会让人以为「模型没换」。
+        /// </summary>
+        void SyncCheckpointToMode()
+        {
+            if (cboCkpt == null || cboCkpt.Items.Count == 0) return;
+            string ck = CurrentCheckpointForMode();
+            if (ck.Length == 0) return;
+            for (int i = 0; i < cboCkpt.Items.Count; i++)
+            {
+                if (cboCkpt.Items[i].ToString() == ck) { cboCkpt.SelectedIndex = i; return; }
+            }
         }
 
         // ---------------- 生成 ----------------
