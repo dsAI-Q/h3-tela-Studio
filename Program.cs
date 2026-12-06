@@ -20,10 +20,52 @@ namespace TelaStudio
             if (args.Length > 0 && args[0] == "--selftest")
             {
                 if (!AttachConsole(-1)) AllocConsole();
+                FixConsoleEncoding();
                 int rc = SelfTest.Run();
                 Console.WriteLine(rc == 0 ? "SELFTEST OK" : "SELFTEST FAILED");
                 Console.Out.Flush();
                 Environment.Exit(rc);
+            }
+
+            // --env：命令行出环境报告（排查问题、贴给作者看）
+            if (args.Length > 0 && args[0] == "--env")
+            {
+                if (!AttachConsole(-1)) AllocConsole();
+                FixConsoleEncoding();
+                string tela = Arg(args, "--tela", AppInfo.DefaultTelaExe);
+                string models = Arg(args, "--models", AppInfo.DefaultModels);
+                EnvReport rep = EnvCheck.Run(tela, models);
+                Console.WriteLine(rep.ToText());
+                Console.Out.Flush();
+                Environment.Exit(rep.HasFatal ? 1 : 0);
+            }
+
+            // --env-fix：命令行把缺的环境（ffmpeg / VC++）装掉，再复检
+            if (args.Length > 0 && args[0] == "--env-fix")
+            {
+                if (!AttachConsole(-1)) AllocConsole();
+                FixConsoleEncoding();
+                string tela = Arg(args, "--tela", AppInfo.DefaultTelaExe);
+                string models = Arg(args, "--models", AppInfo.DefaultModels);
+                EnvReport rep = EnvCheck.Run(tela, models);
+                Console.WriteLine(rep.ToText());
+                System.Collections.Generic.List<EnvFix> todo = rep.PendingFixes();
+                foreach (EnvFix f in todo)
+                {
+                    if (f == EnvFix.Ffmpeg)
+                        EnvFixer.InstallFfmpeg(delegate(string s) { Console.WriteLine("  " + s); }, null);
+                    else if (f == EnvFix.VcRedist)
+                        EnvFixer.InstallVcRedist(delegate(string s) { Console.WriteLine("  " + s); });
+                    else if (f == EnvFix.Tela || f == EnvFix.Models)
+                        Console.WriteLine("  跳过（大文件请在界面里点「下载…」）：" + f);
+                    else
+                        Console.WriteLine("  跳过（只能人工处理）：" + f);
+                }
+                rep = EnvCheck.Run(tela, models);
+                Console.WriteLine("--- 装完再检测 ---");
+                Console.WriteLine(rep.ToText());
+                Console.Out.Flush();
+                Environment.Exit(rep.HasFatal ? 1 : 0);
             }
 
             Application.EnableVisualStyles();
@@ -31,6 +73,11 @@ namespace TelaStudio
 
             MainForm form = new MainForm();
             ParseAutoRun(args, form);
+            // 不带 --auto-run 也可以指定路径：做快捷方式换目录时有用
+            string telaOpt = Arg(args, "--tela", "");
+            string modelsOpt = Arg(args, "--models", "");
+            if (telaOpt.Length > 0) form.SetTelaPath(telaOpt);
+            if (modelsOpt.Length > 0) form.SetModelsPath(modelsOpt);
 
             bool created;
             using (Mutex mutex = new Mutex(true, "tela-Studio_SingleInstance_v1", out created))
@@ -49,6 +96,21 @@ namespace TelaStudio
             for (int i = 0; i < a.Length - 1; i++)
                 if (a[i] == name) return a[i + 1];
             return def;
+        }
+
+        /// <summary>
+        /// 输出被重定向到文件时用 UTF-8，避免中文按 GBK 写出去变乱码
+        /// （直接跑在 cmd 里时保持控制台代码页，中文照样正常）。
+        /// </summary>
+        static void FixConsoleEncoding()
+        {
+            try
+            {
+                System.Reflection.PropertyInfo p = typeof(Console).GetProperty("IsOutputRedirected");
+                bool redir = p != null && (bool)p.GetValue(null, null);
+                if (redir) Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+            }
+            catch { }
         }
 
         static bool ParseAutoRun(string[] a, MainForm f)
