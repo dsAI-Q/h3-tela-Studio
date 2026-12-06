@@ -1480,7 +1480,20 @@ namespace TelaStudio
         {
             if (lblLoraHint == null) return;
             string s = cboLora.SelectedIndex <= 0 ? "" : cboLora.SelectedItem.ToString();
-            lblLoraHint.Text = s.Length == 0 ? "" : ":branch 挂载（自动）";
+            if (s.Length == 0)
+            {
+                lblLoraHint.Text = "";
+                lblLoraHint.ForeColor = Color.Gray;
+                return;
+            }
+            if (Core.IsDwdAdapter(s))
+            {
+                lblLoraHint.Text = "DWD 适配器：走 --dwd-adapter，采样器 piflow / " + Core.DwdSteps(s) + " 步";
+                lblLoraHint.ForeColor = Color.FromArgb(190, 120, 0);
+                return;
+            }
+            lblLoraHint.Text = ":branch 挂载（自动）";
+            lblLoraHint.ForeColor = Color.Gray;
         }
 
         // ---------------- 日志 ----------------
@@ -2247,7 +2260,17 @@ namespace TelaStudio
             j.OutputPath = AutoOut.Length > 0
                 ? Core.UniquePath(AutoOut)
                 : Core.UniquePath(Core.MakeDefaultOutput(j.Mode, ext));
-            if (cboLora.SelectedIndex > 0) j.Lora = cboLora.SelectedItem.ToString();
+            if (cboLora.SelectedIndex > 0)
+            {
+                j.Lora = cboLora.SelectedItem.ToString();
+                // pi-H3 DWD 适配器：自带权重覆盖，必须用 --dwd-adapter，采样器/步数跟着走
+                if (Core.IsDwdAdapter(j.Lora))
+                {
+                    j.Sampler = "piflow";
+                    j.Steps = Core.DwdSteps(j.Lora);
+                    Log("选了 DWD 适配器 " + j.Lora + "：采样器自动用 piflow，" + j.Steps + " 步");
+                }
+            }
             return j;
         }
 
@@ -2256,14 +2279,42 @@ namespace TelaStudio
             List<string> tempRefs = new List<string>();
             try
             {
-                string lora = job.Lora.Length > 0 ? job.Lora + ":1.0:branch" : "";
-                // 模型或 LoRA 变了要重启 serve
-                if (!serve.IsRunning || serve.CurrentCheckpoint != checkpoint || serve.CurrentLora != lora)
+                // pi-H3 的 DWD 适配器不是 LoRA：走 --dwd-adapter，不能拼 :branch
+                string lora = "", dwd = "";
+                if (job.Lora.Length > 0)
+                {
+                    if (Core.IsDwdAdapter(job.Lora))
+                    {
+                        dwd = Path.Combine(modelsDir, "loras", job.Lora);
+                        Log("DWD 适配器：" + job.Lora + "（走 --dwd-adapter，不是 LoRA）");
+                        // 实测：INT4 预量化基底上，tela 无论 :branch 还是 --dwd-adapter 都会拒
+                        // （DWD 要 fold 进权重，INT4 已经量化死了）
+                        if (checkpoint.IndexOf("int4", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            Log("tela 原文：requires ':fold' on an INT8/BF16 base checkpoint"
+                                + "；而 --dwd-adapter 自己也要 fold → INT4 权重上两边都走不通。");
+                            Finish(false, "pi-H3 DWD 适配器不能配 INT4 权重：要用它得换 INT8/BF16 基底，"
+                                + "或者把 LoRA 选回「（不挂 LoRA）」");
+                            return;
+                        }
+                    }
+                    else lora = job.Lora + ":1.0:branch";
+                }
+                // 模型 / LoRA / DWD 变了要重启 serve
+                if (!serve.IsRunning || serve.CurrentCheckpoint != checkpoint
+                    || serve.CurrentLora != lora || serve.CurrentDwd != dwd)
                 {
                     SetStatus("启动 tela serve（首次要加载 11 GB 权重，约 6~10 秒）…");
                     serve.RamLimitMb = job.RamLimitMb;
-                    serve.Start(exe, modelsDir, checkpoint, lora, AppInfo.DefaultPort, Log);
-                    if (!serve.WaitReady(120, Log)) { Finish(false, "tela serve 没起来，看日志"); return; }
+                    serve.Start(exe, modelsDir, checkpoint, lora, dwd, AppInfo.DefaultPort, Log);
+                    if (!serve.WaitReady(120, Log))
+                    {
+                        // 把 tela 自己的报错原文贴出来，别让用户只看到「没起来，看日志」
+                        string tail = serve.TailLog(6).Trim();
+                        if (tail.Length > 0) Log("—— tela 说 ——" + Environment.NewLine + tail);
+                        Finish(false, "tela serve 没起来（原因见上面 tela 原文）");
+                        return;
+                    }
                 }
                 else
                 {
