@@ -1,6 +1,9 @@
 @echo off
 rem tela-Studio single exe build (ASCII only: cmd.exe reads .cmd in GBK)
+rem usage: build.cmd [outname]   default tela-Studio.exe
 setlocal
+set OUT=tela-Studio.exe
+if not "%~1"=="" set OUT=%~1
 set CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe
 if not exist "%CSC%" set CSC=%WINDIR%\Microsoft.NET\Framework\v4.0.30319\csc.exe
 if not exist "%CSC%" (
@@ -9,7 +12,7 @@ if not exist "%CSC%" (
 )
 
 "%CSC%" /nologo /codepage:65001 /target:winexe /platform:anycpu /optimize+ /warn:4 ^
-  /out:tela-Studio.exe ^
+  /out:%OUT% ^
   /win32icon:icon.ico ^
   /resource:qr_group.png,qr_group.png ^
   /resource:qr_comfy.png,qr_comfy.png ^
@@ -21,5 +24,5 @@ if errorlevel 1 (
   echo BUILD FAILED
   exit /b 1
 )
-echo BUILD OK: tela-Studio.exe
+echo BUILD OK: %OUT%
 endlocal
