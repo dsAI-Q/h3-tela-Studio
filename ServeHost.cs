@@ -14,6 +14,7 @@ namespace TelaStudio
         public string CurrentLora = "";
         public string LogPath = "";
         public string Version = "";          // tela 版本（从 /health 读，如 0.4.27）
+        public int RamLimitMb = 0;           // >0 时给 tela 设 H3_HOST_PIN_LIMIT_MB（常驻内存上限）
         bool v1Usable = true;
 
         /// <summary>v0.4.24 起才有 /v1/videos + /v1/images/generations；老内核继续走 /render。</summary>
@@ -58,6 +59,14 @@ namespace TelaStudio
             {
                 string oldPath = si.EnvironmentVariables["PATH"];
                 si.EnvironmentVariables["PATH"] = ffDir + ";" + (oldPath == null ? "" : oldPath);
+            }
+
+            // 内存上限：tela 支持 H3_HOST_PIN_LIMIT_MB（Windows 默认是 min(50% RAM, RAM-4GB)）。
+            // 我们按"可用内存 − 4 GB"再收一次，跑长视频时优先走 mmap 分页，不跟系统抢。
+            if (RamLimitMb > 0)
+            {
+                si.EnvironmentVariables["H3_HOST_PIN_LIMIT_MB"] = RamLimitMb.ToString();
+                if (log != null) log("内存上限 " + RamLimitMb + " MB（给系统留 4 GB）");
             }
 
             proc = new Process();
