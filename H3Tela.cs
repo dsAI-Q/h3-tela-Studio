@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.2.0";
+        public const string Version = "0.2.1";
         public const string Title = "大圣Ai · tela-Studio";
         public const string DefaultPort = "8765";
 
@@ -119,6 +119,13 @@ namespace TelaStudio
         public string Sampler = "lcm";          // lcm | euler | piflow
         public double Cfg = 1.0;
         public int Crf = 16;
+
+        // Viggle 重制
+        public string VigSrc = "";              // 源视频
+        public string VigPins = "";             // 锁定帧，如 "12,184"
+        public bool VigEdit = false;            // true=视频剪辑，false=角色互换
+        public List<string> VigRefs = new List<string>();
+
         public string OutputPath = "";
         public string Checkpoint = "";          // 空 = 按模式默认
         public string VramBudget = "";          // 空 = auto
