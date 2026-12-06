@@ -17,6 +17,23 @@ namespace TelaStudio
         [STAThread]
         static void Main(string[] args)
         {
+            // 先开 TLS 1.2/1.3：GitHub 只收 1.2+，不开就是「未能创建 SSL/TLS 安全通道」
+            EnvCheck.EnableModernTls();
+
+            // --dl-test <url>：只取前 2 MB，验证 HTTPS 通不通（排查下载问题用）
+            if (args.Length > 0 && args[0] == "--dl-test")
+            {
+                if (!AttachConsole(-1)) AllocConsole();
+                FixConsoleEncoding();
+                string u = Arg(args, "--url", "");
+                if (u.Length == 0) u = "https://github.com/sfumato-ai/tela/releases/latest/download/tela-windows-x86_64.zip";
+                Console.WriteLine("测试：" + u);
+                string r = EnvCheck.ProbeHttps(u);
+                Console.WriteLine(r);
+                Console.Out.Flush();
+                Environment.Exit(r.StartsWith("OK") ? 0 : 1);
+            }
+
             if (args.Length > 0 && args[0] == "--selftest")
             {
                 if (!AttachConsole(-1)) AllocConsole();
