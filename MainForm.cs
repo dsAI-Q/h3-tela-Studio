@@ -2035,6 +2035,8 @@ namespace TelaStudio
             RenderJob job = BuildJob();
             if (job == null) return;
 
+            warnedLowMem = false;   // 每次开跑重置「内存吃紧只提醒一次」
+
             cancelRequested = false;
             runStart = DateTime.Now;
             BeginRunLog();
@@ -2304,6 +2306,20 @@ namespace TelaStudio
                 if (!serve.IsRunning || serve.CurrentCheckpoint != checkpoint
                     || serve.CurrentLora != lora || serve.CurrentDwd != dwd)
                 {
+                    // 残留的 tela.exe 会白占显存，先提醒（不擅自杀，可能是你另一个任务）
+                    try
+                    {
+                        System.Diagnostics.Process[] others = System.Diagnostics.Process.GetProcessesByName("tela");
+                        if (others.Length > 0 && !serve.IsRunning)
+                            Log("提醒：系统里还有 " + others.Length + " 个 tela.exe（可能是上次没退干净的），它们在占显存/内存；"
+                                + "要清的话在任务管理器结束 tela.exe。");
+                    }
+                    catch { }
+                    long vf, vt;
+                    Core.GpuMemory(out vf, out vt);
+                    if (vt > 0 && vf >= 0 && vf < vt * 0.6)
+                        Log("提醒：显存只剩 " + vf + " / " + vt + " MB，别的东西占了 "
+                            + ((vt - vf) / 1024.0).ToString("0.0") + " GB；显存不富裕时删掉参考视频或缩短时长更稳。");
                     SetStatus("启动 tela serve（首次要加载 11 GB 权重，约 6~10 秒）…");
                     serve.RamLimitMb = job.RamLimitMb;
                     serve.Start(exe, modelsDir, checkpoint, lora, dwd, AppInfo.DefaultPort, Log);
@@ -2525,7 +2541,7 @@ namespace TelaStudio
 
                 string status = Core.GetStr(st, "status");
                 int pct = (int)Core.GetLong(st, "progress");
-                string err = Core.GetStr(st, "error");
+                string err = Core.ErrorText(st);
                 if (pct != lastPct)
                 {
                     lastPct = pct;
@@ -2540,7 +2556,11 @@ namespace TelaStudio
                 SetStatusQuiet("生成中 " + pct + "%　已用 " + ((int)(DateTime.Now - t0).TotalSeconds) + " 秒");
                 if (status == "completed") break;
                 if (status == "failed" || err.Length > 0)
-                    throw new Exception("tela 失败：" + (err.Length > 0 ? err : status));
+                {
+                    Log("任务 " + id + " 失败（status=" + status + "）");
+                    throw new Exception("tela 失败：" + (err.Length > 0 ? err : "没给原因（status=" + status + "）")
+                        + (Core.LooksLikeOom(err) ? "\r\n→ 看着像显存/内存不够：把时长或分辨率调小，或勾上「长视频窗口化」把长片切块跑" : ""));
+                }
                 if ((DateTime.Now - t0).TotalSeconds > 1800) throw new Exception("30 分钟还没跑完，已放弃等待");
             }
             SetBar(100);
@@ -2752,13 +2772,14 @@ namespace TelaStudio
                     if (st == null) continue;
                     string status = Core.GetStr(st, "status");
                     int pct = (int)Core.GetLong(st, "progress");
-                    string err = Core.GetStr(st, "error");
+                    string err = Core.ErrorText(st);
                     int overall = (index * 100 + pct) / Math.Max(1, total);
                     if (pct != lastPct) { lastPct = pct; SetBar(overall); }
                     SetStatusQuiet("镜头 " + (index + 1) + "/" + total + "　" + pct + "%　整部 "
                         + overall + "%　已用 " + ((int)(DateTime.Now - t0).TotalSeconds) + " 秒");
                     if (status == "completed") break;
-                    if (status == "failed" || err.Length > 0) throw new Exception("镜头 " + (index + 1) + " 失败：" + err);
+                    if (status == "failed" || err.Length > 0)
+                        throw new Exception("镜头 " + (index + 1) + " 失败：" + (err.Length > 0 ? err : "没给原因"));
                     if ((DateTime.Now - t0).TotalSeconds > 1800) throw new Exception("镜头 " + (index + 1) + " 超过 30 分钟没跑完");
                 }
                 byte[] data = Core.HttpGetBytes(baseUrl + "/v1/videos/" + id + "/content", 300);
