@@ -170,6 +170,12 @@ namespace TelaStudio
             f.AutoAspect = Arg(a, "--aspect", "");
             double dMP;
             if (double.TryParse(Arg(a, "--mp", "0"), out dMP)) f.AutoMP = dMP;
+            // Viggle 视频编辑
+            f.AutoVigSrc = Arg(a, "--vig-src", "");
+            string vrefs = Arg(a, "--vig-refs", "");
+            f.AutoVigRefs = vrefs.Length == 0 ? new string[0] : vrefs.Split(';');
+            f.AutoVigPins = Arg(a, "--vig-pins", "");
+            f.AutoVigEdit = HasFlag(a, "--vig-edit");
 
             string tela = Arg(a, "--tela", "");
             string models = Arg(a, "--models", "");
