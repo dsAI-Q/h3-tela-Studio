@@ -1206,15 +1206,15 @@ namespace TelaStudio
             p.Controls.Add(cboAspect);
 
             MkLabel(p, "百万像素", 202, y);
-            numMP = MkNum(p, 268, y - 3, 64, 0.10m, 4.00m, 0.05m, 0.40m);
+            numMP = MkNum(p, 268, y - 3, 64, 0.01m, 64m, 0.05m, 0.40m);
             numMP.DecimalPlaces = 2;
             numMP.ValueChanged += delegate { ApplyAspectChoice(); };
             ToolTip tipMP = new ToolTip();
-            tipMP.SetToolTip(numMP, "总像素量。0.4 MP 就是 832×480；0.6 MP 更清晰也慢一些");
+            tipMP.SetToolTip(numMP, "总像素量，可以直接填。0.4 MP ≈ 832×480（视频常用）；文生图最高能到 16 MP（越大多占显存）");
 
-            numW = MkNum(p, 1000, y - 3, 70, 64, 4096, 32, 832);   // 隐藏，只做内部值
+            numW = MkNum(p, 1000, y - 3, 70, 64, 8192, 32, 832);   // 隐藏，只做内部值
             numW.Visible = false;
-            numH = MkNum(p, 1080, y - 3, 70, 64, 4096, 32, 480);
+            numH = MkNum(p, 1080, y - 3, 70, 64, 8192, 32, 480);
             numH.Visible = false;
 
             lblSize = new Label();
@@ -1907,7 +1907,7 @@ namespace TelaStudio
                         if (cboAspect.Items[i].ToString().StartsWith(AutoAspect))
                         { cboAspect.SelectedIndex = i; break; }
                 }
-                if (AutoMP > 0) numMP.Value = (decimal)Math.Max(0.10, Math.Min(4.00, AutoMP));
+                if (AutoMP > 0) numMP.Value = (decimal)Math.Max(0.01, Math.Min(64.0, AutoMP));
                 if (AutoAspect.Length > 0 || AutoMP > 0) ApplyAspectChoice();
                 else UpdateSizeLabel();
                 if (AutoSecMilli > 0) numSec.Value = AutoSecMilli / 1000m;
