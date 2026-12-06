@@ -29,7 +29,7 @@
 
 ## 快速开始
 
-1. **下载 tela**：从 [tela Releases](https://github.com/sfumato-ai/tela/releases) 拿 `tela-windows-x86_64.zip`，解压到任意英文目录（例如 `E:\h3-tela\tela`）。
+1. **下载 tela**：从 [tela Releases](https://github.com/sfumato-ai/tela/releases) 拿最新版 `tela-windows-x86_64.zip`，解压到任意英文目录（例如 `E:\h3-tela\tela`）。
 2. **准备模型**（约 34 GB，三个模式都下才完整）：
 
 ```
@@ -77,6 +77,9 @@ Ref2VA 和 FL2VA 各有自己的宽高比复选框。
 底部「下载…」按钮：
 
 - **① 下载 tela 程序**（约 595 MB）：从 GitHub 下 `tela-windows-x86_64.zip`，解压到安装目录\tela
+  - 地址是 `/releases/latest/download/…`，**每次点都是官方的最新正式版**（预发布版不算）
+  - 已经装过就不会自动再下；想升级就再点一次 ①，会覆盖旧目录
+  - 下完会打一行版本，例如 `完成：…\tela\bin\tela.exe　（sfumato tela 0.4.27 (abi v2)）`
 - **② 下载模型**（约 36 GB）：三个 INT4 checkpoint + 2D Image VAE，自动断点续传
 
 装好之后整个目录拷到别的电脑就能用，不用再配环境。
