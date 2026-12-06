@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.3.1";
+        public const string Version = "0.3.2";
         public const string Title = "大圣Ai · tela-Studio";
         public const string DefaultPort = "8765";
 
@@ -472,8 +472,8 @@ namespace TelaStudio
             double scale = Math.Sqrt(px / (aspectW * aspectH));
             int wi = (int)Math.Round(aspectW * scale / multiple) * multiple;
             int hi = (int)Math.Round(aspectH * scale / multiple) * multiple;
-            wi = Math.Max(multiple, Math.Min(4096, wi));
-            hi = Math.Max(multiple, Math.Min(4096, hi));
+            wi = Math.Max(multiple, Math.Min(8192, wi));
+            hi = Math.Max(multiple, Math.Min(8192, hi));
             w = wi; h = hi;
         }
 
