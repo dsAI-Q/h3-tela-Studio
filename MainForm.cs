@@ -1229,15 +1229,20 @@ namespace TelaStudio
             numH.Visible = false;
 
             lblSize = new Label();
-            lblSize.SetBounds(336, y, 116, 20);
+            // 关掉自动宽度：否则文字一长，SetBounds 的宽度无效，
+            // 标签会一路盖住右边的「步数」控件（v0.4.1 修）
+            lblSize.AutoSize = false;
+            lblSize.SetBounds(336, y, 118, 20);
             lblSize.ForeColor = Color.FromArgb(20, 110, 60);
             p.Controls.Add(lblSize);
+            ToolTip tipSize = new ToolTip();
+            tipSize.SetToolTip(lblSize, "局部重绘：输出尺寸＝底图尺寸，宽高各自向下对齐 32");
 
-            lblSec = MkLabel(p, "时长(秒)", 458, y);
-            numSec = MkNum(p, 520, y - 3, 64, 0.25m, 40m, 0.25m, 2m);
+            lblSec = MkLabel(p, "时长(秒)", 476, y);
+            numSec = MkNum(p, 538, y - 3, 64, 0.25m, 40m, 0.25m, 2m);
             numSec.DecimalPlaces = 2;
             lblFps = new Label();
-            lblFps.SetBounds(588, y, 116, 20);
+            lblFps.SetBounds(608, y, 116, 20);
             lblFps.ForeColor = Color.Gray;
             p.Controls.Add(lblFps);
             ToolTip tipFps = new ToolTip();
@@ -1246,11 +1251,11 @@ namespace TelaStudio
             numSec.ValueChanged += delegate { RefreshFps(); };
             RefreshFps();
 
-            MkLabel(p, "步数", 712, y);
-            numSteps = MkNum(p, 754, y - 3, 58, 1, 50, 1, 5);
+            MkLabel(p, "步数", 730, y);
+            numSteps = MkNum(p, 772, y - 3, 58, 1, 50, 1, 5);
 
-            MkLabel(p, "种子", 820, y);
-            numSeed = MkNum(p, 862, y - 3, 68, -1, 2147483647, 1, -1);
+            MkLabel(p, "种子", 838, y);
+            numSeed = MkNum(p, 880, y - 3, 68, -1, 2147483647, 1, -1);
             ApplyAspectChoice();
 
             y = 44;
@@ -1470,6 +1475,12 @@ namespace TelaStudio
             UpdateSizeLabel();
         }
 
+        /// <summary>文字宽度放得下才用完整版，放不下就退回短版（避免标签被裁或盖住邻居）。</summary>
+        bool SizeTextFits(string s, int px)
+        {
+            return TextRenderer.MeasureText(s, lblSize.Font).Width <= px;
+        }
+
         void UpdateSizeLabel()
         {
             if (lblSize == null || numW == null || numH == null) return;
@@ -1478,14 +1489,17 @@ namespace TelaStudio
             // 所以这里显示底图的真实尺寸，不再显示"宽高比/百万像素"算出来的值。
             if (CurrentMode() == "inpaint")
             {
-                lblSize.SetBounds(64, lblSize.Top, 700, 20);
+                // 右边从 730 开始是「步数」，这里最多占到 700（v0.4.1 修：原来 700 宽 + 自动宽度会盖住步数）
+                const int W = 620;
+                lblSize.SetBounds(64, lblSize.Top, W, 20);
                 string c = txtCanvas == null ? "" : txtCanvas.Text.Trim();
                 int w0, h0;
                 if (Core.InpaintSize(c, out w0, out h0))
                 {
                     double mp = w0 * (double)h0 / 1000000.0;
-                    lblSize.Text = "= 按底图 " + w0 + " × " + h0 + "（" + mp.ToString("0.00") + " MP，宽高对齐 32）"
-                        + (mp > 2.0 ? "　底图偏大，重绘会慢" : "");
+                    string full = "= 按底图 " + w0 + " × " + h0 + "（" + mp.ToString("0.00") + " MP）"
+                        + (mp > 2.0 ? "　底图偏大，会更慢" : "");
+                    lblSize.Text = SizeTextFits(full, W) ? full : "= 按底图 " + w0 + " × " + h0;
                     lblSize.ForeColor = mp > 2.0 ? Color.FromArgb(190, 120, 0) : Color.FromArgb(20, 110, 60);
                     return;
                 }
@@ -1494,10 +1508,13 @@ namespace TelaStudio
                 return;
             }
 
-            lblSize.SetBounds(336, lblSize.Top, 116, 20);
+            // 右边 476 开始是「时长(秒)」，这里最宽到 474
+            const int WV = 136;
+            lblSize.SetBounds(336, lblSize.Top, WV, 20);
             int w2 = (int)numW.Value, h2 = (int)numH.Value;
             lblSize.ForeColor = Color.FromArgb(20, 110, 60);
-            lblSize.Text = "= " + w2 + " × " + h2 + "（" + ((w2 * h2) / 1000000.0).ToString("0.00") + " MP）";
+            string a = "= " + w2 + "×" + h2 + " · " + ((w2 * h2) / 1000000.0).ToString("0.00") + "MP";
+            lblSize.Text = SizeTextFits(a, WV) ? a : "= " + w2 + "×" + h2;
         }
 
         /// <summary>重绘强度的实时解释——不同用法要的值差很多，写在框旁边比藏在文档里有用。</summary>
