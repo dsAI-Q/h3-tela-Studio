@@ -164,6 +164,85 @@ namespace TelaStudio
 
     public static class EnvCheck
     {
+        // ---------------- 网络：TLS 与代理 ----------------
+
+        /// <summary>
+        /// 打开 TLS 1.2/1.3。.NET 4.x 默认只开 SSL3+TLS1.0，而 GitHub 早就只收 1.2+，
+        /// 不开就会报「请求被中止：未能创建 SSL/TLS 安全通道」。
+        /// </summary>
+        public static void EnableModernTls()
+        {
+            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; } catch { }   // TLS 1.2
+            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)12288; } catch { }  // TLS 1.3（.NET 4.8 才有）
+        }
+
+        /// <summary>把底层异常翻成人话：SSL/TLS、超时各自给一句下一步怎么办。</summary>
+        public static string FriendlyNetError(Exception ex)
+        {
+            string m = ex == null ? "" : ex.Message;
+            if (m.IndexOf("SSL", StringComparison.OrdinalIgnoreCase) >= 0
+                || m.IndexOf("TLS", StringComparison.OrdinalIgnoreCase) >= 0)
+                return m + "　（HTTPS 握手失败：系统没启用 TLS 1.2，或者加速器/杀毒软件在做 HTTPS 拦截）";
+            if (m.IndexOf("超时", StringComparison.OrdinalIgnoreCase) >= 0
+                || m.IndexOf("timed out", StringComparison.OrdinalIgnoreCase) >= 0)
+                return m + "　（连不上 GitHub：把加速器打开；加速器是「系统代理」模式时工具会自动走代理）";
+            return m;
+        }
+
+        /// <summary>
+        /// 打开一个下载请求：第一次走系统代理（加速器常见是系统代理模式），失败再直连（TUN 模式）。
+        /// 两种都失败时把两条路径的原文都带上，方便定位。
+        /// </summary>
+        public static WebResponse OpenUrl(string url, long rangeFrom, int timeoutMs)
+        {
+            EnableModernTls();
+            string firstErr = null, secondErr = null;
+            for (int i = 0; i < 2; i++)
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+                req.UserAgent = "tela-Studio/" + AppInfo.Version;
+                req.Timeout = timeoutMs;
+                req.ReadWriteTimeout = timeoutMs;
+                if (i == 1) req.Proxy = null;
+                if (rangeFrom > 0) req.AddRange(rangeFrom);
+                try { return req.GetResponse(); }
+                catch (WebException we)
+                {
+                    if (i == 0) firstErr = we.Message; else secondErr = we.Message;
+                }
+            }
+            string msg = secondErr ?? firstErr ?? "未知错误";
+            if (firstErr != null && secondErr != null && firstErr != secondErr)
+                msg = msg + "（走代理时：" + firstErr + "）";
+            throw new Exception(FriendlyNetError(new Exception(msg)));
+        }
+
+        /// <summary>诊断用：只取前 2 MB，验证 HTTPS 能不能通（--dl-test）。</summary>
+        public static string ProbeHttps(string url)
+        {
+            try
+            {
+                using (WebResponse resp = OpenUrl(url, 0, 30000))
+                {
+                    Stream s = resp.GetResponseStream();
+                    byte[] buf = new byte[64 * 1024];
+                    long got = 0;
+                    while (got < 2 * 1024 * 1024)
+                    {
+                        int n = s.Read(buf, 0, buf.Length);
+                        if (n <= 0) break;
+                        got += n;
+                    }
+                    return "OK　HTTPS 正常，已收到 " + (got / 1024.0).ToString("0") + " KB　HTTP "
+                        + ((int)((HttpWebResponse)resp).StatusCode);
+                }
+            }
+            catch (Exception ex)
+            {
+                return "FAIL　" + FriendlyNetError(ex);
+            }
+        }
+
         // ---------------- 探测 ----------------
 
         /// <summary>跑 tela doctor --json。返回解析后的树；失败返回 null 并给 RunErr。</summary>
@@ -887,14 +966,8 @@ namespace TelaStudio
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             try { if (File.Exists(path)) File.Delete(path); } catch { }
 
-            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent = "tela-Studio/" + AppInfo.Version;
-            req.Timeout = 20000;
-            req.ReadWriteTimeout = 30000;
-            req.Proxy = null;
-
             DateTime t0 = DateTime.Now;
-            using (WebResponse resp = req.GetResponse())
+            using (WebResponse resp = EnvCheck.OpenUrl(url, 0, 30000))
             {
                 long total = resp.ContentLength;
                 using (Stream s = resp.GetResponseStream())
