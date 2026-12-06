@@ -289,14 +289,9 @@ namespace TelaStudio
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
             long existing = File.Exists(path) ? new FileInfo(path).Length : 0;
-            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent = "tela-Studio/" + AppInfo.Version;
-            req.Timeout = 60000;
-            req.ReadWriteTimeout = 60000;
-            req.Proxy = null;
-            if (existing > 0) req.AddRange((int)Math.Min(existing, int.MaxValue));
-
-            using (WebResponse resp = req.GetResponse())
+            // 走 EnvCheck.OpenUrl：开 TLS1.2、先系统代理再直连。
+            // 以前这里 req.Proxy=null 且没开 TLS1.2，GitHub 一律握手失败。
+            using (WebResponse resp = EnvCheck.OpenUrl(url, existing, 60000))
             {
                 long len = resp.ContentLength;
                 long total = existing + len;
