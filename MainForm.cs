@@ -60,7 +60,7 @@ namespace TelaStudio
         NumericUpDown numCfg, numCrf;
         ComboBox cboLora, cboCkpt, cboSampler, cboQuality, cboRefCache, cboAspect;
         NumericUpDown numMP, numKeyUntil, numRamLimit;
-        Label lblFps, lblLoraHint, lblSec, lblSize;
+        Label lblFps, lblLoraHint, lblSec, lblSize, lblAspect, lblMP;
         CheckBox chkAspectRef, chkAspectFL, chkWide;
         NumericUpDown numWinFrames, numWinOverlap;
         ComboBox cboWinBlend;
@@ -699,6 +699,7 @@ namespace TelaStudio
                 string[] fs = e.Data.GetData(DataFormats.FileDrop) as string[];
                 if (fs != null && fs.Length > 0) txtCanvas.Text = fs[0];
             };
+            txtCanvas.TextChanged += delegate { UpdateSizeLabel(); };
             tabInpaint.Controls.Add(txtCanvas);
 
             btnPickCanvas = new Button();
@@ -779,7 +780,7 @@ namespace TelaStudio
             tabInpaint.Controls.Add(txtPromptInp);
 
             Label c5 = new Label();
-            c5.Text = "说明：局部重绘走的是「AI 生图」内核（静帧）。第一次改一张 832×480 约 20 秒；同一底图连着改第二处会快很多。";
+            c5.Text = "说明：局部重绘走的是「AI 生图」内核（静帧），输出尺寸＝底图尺寸（宽高自动对齐 32），不用另选宽高比。第一次改一张 832×480 约 20 秒；同一底图连着改第二处会快很多。";
             c5.ForeColor = Color.Gray;
             c5.SetBounds(12, 322, 996, 20);
             tabInpaint.Controls.Add(c5);
@@ -1197,7 +1198,7 @@ namespace TelaStudio
 
             int y = 10;
             // 分辨率 = 宽高比 + 百万像素（对齐 32）。numW/numH 内部照旧，算出来的值写进去。
-            MkLabel(p, "宽高比", 10, y);
+            lblAspect = MkLabel(p, "宽高比", 10, y);
             cboAspect = new ComboBox();
             cboAspect.SetBounds(64, y - 3, 132, 24);
             cboAspect.DropDownStyle = ComboBoxStyle.DropDownList;
@@ -1214,7 +1215,7 @@ namespace TelaStudio
             cboAspect.SelectedIndexChanged += delegate { ApplyAspectChoice(); };
             p.Controls.Add(cboAspect);
 
-            MkLabel(p, "百万像素", 202, y);
+            lblMP = MkLabel(p, "百万像素", 202, y);
             numMP = MkNum(p, 268, y - 3, 64, 0.01m, 64m, 0.05m, 0.40m);
             numMP.DecimalPlaces = 2;
             numMP.ValueChanged += delegate { ApplyAspectChoice(); };
@@ -1471,8 +1472,31 @@ namespace TelaStudio
         void UpdateSizeLabel()
         {
             if (lblSize == null || numW == null || numH == null) return;
-            int w = (int)numW.Value, h = (int)numH.Value;
-            lblSize.Text = "= " + w + " × " + h + "（" + ((w * h) / 1000000.0).ToString("0.00") + " MP）";
+
+            // 局部重绘不选宽高比：永远按底图尺寸走（宽高各自对齐 32），
+            // 所以这里显示底图的真实尺寸，不再显示"宽高比/百万像素"算出来的值。
+            if (CurrentMode() == "inpaint")
+            {
+                lblSize.SetBounds(64, lblSize.Top, 460, 20);
+                string c = txtCanvas == null ? "" : txtCanvas.Text.Trim();
+                int w0, h0;
+                if (Core.InpaintSize(c, out w0, out h0))
+                {
+                    double mp = w0 * (double)h0 / 1000000.0;
+                    lblSize.Text = "= 按底图 " + w0 + " × " + h0 + "（" + mp.ToString("0.00") + " MP，宽高对齐 32）"
+                        + (mp > 2.0 ? "　底图偏大，重绘会慢" : "");
+                    lblSize.ForeColor = mp > 2.0 ? Color.FromArgb(190, 120, 0) : Color.FromArgb(20, 110, 60);
+                    return;
+                }
+                lblSize.Text = "= 按底图尺寸（选底图后自动）";
+                lblSize.ForeColor = Color.Gray;
+                return;
+            }
+
+            lblSize.SetBounds(336, lblSize.Top, 116, 20);
+            int w2 = (int)numW.Value, h2 = (int)numH.Value;
+            lblSize.ForeColor = Color.FromArgb(20, 110, 60);
+            lblSize.Text = "= " + w2 + " × " + h2 + "（" + ((w2 * h2) / 1000000.0).ToString("0.00") + " MP）";
         }
 
         void RefreshFps()
@@ -1848,6 +1872,16 @@ namespace TelaStudio
             lblSec.Visible = video;
             numSec.Visible = video;
             lblFps.Visible = video;
+
+            // 局部重绘没有"选尺寸"这回事：出来就是底图的尺寸（宽高对齐 32）。
+            // 以前把宽高比/百万像素留在界面上，会让人以为要另选一个。
+            bool inpaint = m == "inpaint";
+            if (lblAspect != null) lblAspect.Visible = !inpaint;
+            if (cboAspect != null) cboAspect.Visible = !inpaint;
+            if (lblMP != null) lblMP.Visible = !inpaint;
+            if (numMP != null) numMP.Visible = !inpaint;
+            UpdateSizeLabel();
+
             SyncCheckpointToMode();
         }
 
@@ -2238,15 +2272,8 @@ namespace TelaStudio
             if (j.Mode == "inpaint")
             {
                 // 局部重绘按底图尺寸走，避免被裁
-                try
-                {
-                    using (Image im = Image.FromFile(j.CanvasPath))
-                    {
-                        j.Width = im.Width - im.Width % 32;
-                        j.Height = im.Height - im.Height % 32;
-                    }
-                }
-                catch { }
+                int iw, ih;
+                if (Core.InpaintSize(j.CanvasPath, out iw, out ih)) { j.Width = iw; j.Height = ih; }
             }
 
             // 按首图比例：保持总像素量，宽高各对齐 32
