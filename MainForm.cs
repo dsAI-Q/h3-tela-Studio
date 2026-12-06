@@ -19,7 +19,11 @@ namespace TelaStudio
 
         // 页签
         TabControl tabs;
-        TabPage tabRef, tabFL, tabImg;
+        TabPage tabRef, tabFL, tabImg, tabViggle;
+        RadioButton rbVigSwap, rbVigEdit;
+        TextBox txtVigSrc, txtVigPins, txtPromptVig;
+        ListBox lstVigRefs;
+        Button btnVigSrc, btnVigRefAdd, btnVigRefClear;
         TextBox txtPromptRef, txtPromptFL, txtPromptImg;
         ListBox lstRefs, lstRefVideos, lstRefAudios;
         TextBox txtFirst, txtLast;
@@ -34,7 +38,9 @@ namespace TelaStudio
         NumericUpDown numCfg, numCrf;
         ComboBox cboLora, cboCkpt, cboSampler, cboQuality;
         Label lblFps, lblLoraHint, lblSec;
-        CheckBox chkAspectRef, chkAspectFL;
+        CheckBox chkAspectRef, chkAspectFL, chkWide;
+        NumericUpDown numWinFrames, numWinOverlap;
+        ComboBox cboWinBlend;
 
         // 输出与日志
         RichTextBox txtLog;
@@ -71,7 +77,7 @@ namespace TelaStudio
         public MainForm()
         {
             Text = AppInfo.Title + " " + AppInfo.Version;
-            ClientSize = new Size(1020, 888);
+            ClientSize = new Size(1020, 922);
             MinimumSize = new Size(900, 680);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(245, 247, 247);
@@ -430,6 +436,93 @@ namespace TelaStudio
             tabImg.Controls.Add(i3);
 
             SyncImgMode();
+
+            // ---------------- Viggle 重制 ----------------
+            tabViggle = new TabPage("Viggle 重制");
+            tabViggle.BackColor = Color.White;
+            tabs.TabPages.Add(tabViggle);
+
+            rbVigSwap = new RadioButton();
+            rbVigSwap.Text = "角色互换（把视频里的人换成参考图的人）";
+            rbVigSwap.SetBounds(12, 6, 380, 22);
+            rbVigSwap.Checked = true;
+            tabViggle.Controls.Add(rbVigSwap);
+
+            rbVigEdit = new RadioButton();
+            rbVigEdit.Text = "视频剪辑（按提示词改视频内容）";
+            rbVigEdit.SetBounds(400, 6, 340, 22);
+            tabViggle.Controls.Add(rbVigEdit);
+
+            Label v2 = new Label();
+            v2.Text = "源视频（必填，带动作/表情的那段）";
+            v2.SetBounds(12, 34, 400, 20);
+            tabViggle.Controls.Add(v2);
+            txtVigSrc = new TextBox();
+            txtVigSrc.SetBounds(12, 56, 700, 24);
+            tabViggle.Controls.Add(txtVigSrc);
+            btnVigSrc = new Button();
+            btnVigSrc.Text = "选择…";
+            btnVigSrc.SetBounds(720, 55, 80, 26);
+            btnVigSrc.Click += delegate
+            {
+                OpenFileDialog d = new OpenFileDialog();
+                d.Filter = "视频|*.mp4;*.webm;*.mov;*.mkv";
+                d.Title = "选择源视频";
+                if (d.ShowDialog(this) == DialogResult.OK) txtVigSrc.Text = d.FileName;
+            };
+            tabViggle.Controls.Add(btnVigSrc);
+
+            Label v3 = new Label();
+            v3.Text = "参考图（1~2 张：人物 / 造型）";
+            v3.SetBounds(12, 86, 400, 20);
+            tabViggle.Controls.Add(v3);
+            lstVigRefs = new ListBox();
+            lstVigRefs.SetBounds(12, 108, 480, 86);
+            lstVigRefs.HorizontalScrollbar = true;
+            tabViggle.Controls.Add(lstVigRefs);
+            btnVigRefAdd = new Button();
+            btnVigRefAdd.Text = "添加…";
+            btnVigRefAdd.SetBounds(12, 198, 80, 26);
+            btnVigRefAdd.Click += delegate
+            {
+                OpenFileDialog d = new OpenFileDialog();
+                d.Filter = "图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp";
+                d.Multiselect = true;
+                if (d.ShowDialog(this) == DialogResult.OK)
+                    foreach (string f in d.FileNames)
+                    {
+                        if (lstVigRefs.Items.Count >= 2) { Log("Viggle 参考图最多 2 张"); break; }
+                        lstVigRefs.Items.Add(f);
+                    }
+            };
+            tabViggle.Controls.Add(btnVigRefAdd);
+            btnVigRefClear = new Button();
+            btnVigRefClear.Text = "清空";
+            btnVigRefClear.SetBounds(100, 198, 70, 26);
+            btnVigRefClear.Click += delegate { lstVigRefs.Items.Clear(); };
+            tabViggle.Controls.Add(btnVigRefClear);
+
+            Label v4 = new Label();
+            v4.Text = "锁定帧 pins（可选，逗号分隔，如 12,184；留空自动）";
+            v4.SetBounds(520, 86, 480, 20);
+            tabViggle.Controls.Add(v4);
+            txtVigPins = new TextBox();
+            txtVigPins.SetBounds(520, 108, 200, 24);
+            tabViggle.Controls.Add(txtVigPins);
+
+            Label v5 = new Label();
+            v5.Text = "需要 Viggle 模型：viggle_remake_swap / viggle_remake_edit（INT8），用「下载…」补。";
+            v5.ForeColor = Color.Gray;
+            v5.SetBounds(520, 140, 480, 40);
+            tabViggle.Controls.Add(v5);
+
+            Label v6 = new Label();
+            v6.Text = "提示词（中文可用）";
+            v6.SetBounds(12, 230, 400, 20);
+            tabViggle.Controls.Add(v6);
+            txtPromptVig = MakePrompt();
+            txtPromptVig.SetBounds(12, 252, 996, 60);
+            tabViggle.Controls.Add(txtPromptVig);
         }
 
         void SyncImgMode()
@@ -524,7 +617,7 @@ namespace TelaStudio
         void BuildParams()
         {
             Panel p = new Panel();
-            p.SetBounds(12, 436, 996, 192);
+            p.SetBounds(12, 436, 996, 226);
             p.BackColor = Color.White;
             p.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(p);
@@ -629,6 +722,32 @@ namespace TelaStudio
             qh.SetBounds(662, y, 200, 20);
             p.Controls.Add(qh);
 
+            // ---- 第 6 行：长视频窗口化 ----
+            chkWide = new CheckBox();
+            chkWide.Text = "长视频窗口化（6 秒以上必开）";
+            chkWide.SetBounds(10, 190, 260, 24);
+            p.Controls.Add(chkWide);
+
+            MkLabel(p, "窗口帧数", 280, 194);
+            numWinFrames = MkNum(p, 350, 188, 60, 17, 400, 1, 141);
+
+            MkLabel(p, "重叠", 420, 194);
+            numWinOverlap = MkNum(p, 462, 188, 55, 0, 200, 1, 39);
+
+            MkLabel(p, "混合", 528, 194);
+            cboWinBlend = new ComboBox();
+            cboWinBlend.SetBounds(568, 188, 100, 24);
+            cboWinBlend.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboWinBlend.Items.AddRange(new object[] { "auto", "average", "pin" });
+            cboWinBlend.SelectedIndex = 0;
+            p.Controls.Add(cboWinBlend);
+
+            Label wh = new Label();
+            wh.Text = "长视频提示词里用 || 分隔每段节拍";
+            wh.ForeColor = Color.Gray;
+            wh.SetBounds(680, 192, 300, 20);
+            p.Controls.Add(wh);
+
             AddStretch(p, StretchMode.W);
             AddStretch(cboLora, StretchMode.W);
             AddStretch(txtModels, StretchMode.W);
@@ -694,7 +813,7 @@ namespace TelaStudio
         void BuildLog()
         {
             txtLog = new RichTextBox();
-            txtLog.SetBounds(12, 636, 996, 168);
+            txtLog.SetBounds(12, 670, 996, 168);
             txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
             txtLog.ReadOnly = true;
             txtLog.BackColor = Color.FromArgb(18, 24, 26);
@@ -705,8 +824,8 @@ namespace TelaStudio
             Controls.Add(txtLog);
 
             // 两张二维码压在日志框右侧（不单独加框）
-            picQr1 = MakeQrPicture("qr_group.png", "qr_group.png", 798, 642, 98, 98);
-            picQr2 = MakeQrPicture("qr_comfy.png", "qr_comfy.png", 904, 642, 96, 96);
+            picQr1 = MakeQrPicture("qr_group.png", "qr_group.png", 798, 676, 98, 98);
+            picQr2 = MakeQrPicture("qr_comfy.png", "qr_comfy.png", 904, 676, 96, 96);
         }
 
         PictureBox MakeQrPicture(string resName, string fileName, int x, int y, int w, int h)
@@ -849,7 +968,7 @@ namespace TelaStudio
         void BuildFooter()
         {
             Panel f = new Panel();
-            f.SetBounds(0, 810, ClientSize.Width, 70);
+            f.SetBounds(0, 844, ClientSize.Width, 70);
             f.BackColor = Color.FromArgb(235, 240, 240);
             f.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(f);
@@ -1054,12 +1173,22 @@ namespace TelaStudio
 
         string CurrentCheckpointForMode()
         {
-            string mode = tabs.SelectedIndex == 0 ? "ref2va" : (tabs.SelectedIndex == 1 ? "fl2va" : "image");
+            string mode = tabs.SelectedIndex == 0 ? "ref2va" : (tabs.SelectedIndex == 1 ? "fl2va" : (tabs.SelectedIndex == 2 ? "image" : "viggle"));
             if (cboCkpt.SelectedItem == null) return "";
             string sel = cboCkpt.SelectedItem.ToString();
             if (sel.IndexOf("ref2va", StringComparison.OrdinalIgnoreCase) >= 0 && mode == "ref2va") return sel;
             if (sel.IndexOf("fl2va", StringComparison.OrdinalIgnoreCase) >= 0 && mode == "fl2va") return sel;
             if (sel.IndexOf("image", StringComparison.OrdinalIgnoreCase) >= 0 && mode == "image") return sel;
+            if (mode == "viggle")
+            {
+                string want = rbVigEdit.Checked ? "viggle_remake_edit" : "viggle_remake_swap";
+                foreach (object o in cboCkpt.Items)
+                {
+                    string s = o.ToString();
+                    if (s.IndexOf("viggle", StringComparison.OrdinalIgnoreCase) >= 0 && s.IndexOf(rbVigEdit.Checked ? "edit" : "swap", StringComparison.OrdinalIgnoreCase) >= 0) return s;
+                }
+                return sel;
+            }
             // 没匹配就从列表里按模式找
             foreach (object o in cboCkpt.Items)
             {
@@ -1129,8 +1258,8 @@ namespace TelaStudio
         RenderJob BuildJob()
         {
             RenderJob j = new RenderJob();
-            j.Mode = tabs.SelectedIndex == 0 ? "ref2va" : (tabs.SelectedIndex == 1 ? "fl2va" : "image");
-            j.Prompt = (j.Mode == "ref2va" ? txtPromptRef.Text : (j.Mode == "fl2va" ? txtPromptFL.Text : txtPromptImg.Text)).Trim();
+            j.Mode = tabs.SelectedIndex == 0 ? "ref2va" : (tabs.SelectedIndex == 1 ? "fl2va" : (tabs.SelectedIndex == 2 ? "image" : "viggle"));
+            j.Prompt = (j.Mode == "ref2va" ? txtPromptRef.Text : (j.Mode == "fl2va" ? txtPromptFL.Text : (j.Mode == "image" ? txtPromptImg.Text : txtPromptVig.Text))).Trim();
             if (j.Prompt.Length == 0) { MessageBox.Show(this, "请先填提示词", "提示"); return null; }
             if (j.Mode == "ref2va")
             {
@@ -1158,6 +1287,15 @@ namespace TelaStudio
                     if (j.Refs.Count == 0)
                     { MessageBox.Show(this, "图像编辑至少要给一张参考图", "提示"); return null; }
                 }
+            }
+            else if (j.Mode == "viggle")
+            {
+                j.VigSrc = txtVigSrc.Text.Trim();
+                if (j.VigSrc.Length == 0 || !File.Exists(j.VigSrc))
+                { MessageBox.Show(this, "Viggle 要选一个源视频", "提示"); return null; }
+                j.VigEdit = rbVigEdit.Checked;
+                j.VigPins = txtVigPins.Text.Trim();
+                foreach (object o in lstVigRefs.Items) j.VigRefs.Add(o.ToString());
             }
             j.Width = (int)numW.Value;
             j.Height = (int)numH.Value;
@@ -1213,6 +1351,12 @@ namespace TelaStudio
                 allRefs.AddRange(job.Refs);
                 allRefs.AddRange(job.RefVideos);
                 allRefs.AddRange(job.RefAudios);
+                if (job.Mode == "viggle")
+                {
+                    allRefs.Clear();
+                    if (job.VigSrc.Length > 0) allRefs.Add(job.VigSrc);
+                    allRefs.AddRange(job.VigRefs);
+                }
                 foreach (string refPath in allRefs)
                 {
                     string note;
@@ -1229,7 +1373,14 @@ namespace TelaStudio
                 body["prompt"] = job.Prompt;
                 body["size"] = job.Width + "x" + job.Height;
                 body["out"] = job.OutputPath;
-                if (job.Mode == "image")
+                if (job.Mode == "viggle")
+                {
+                    body["refs"] = refs.ToArray();
+                    if (job.VigPins.Length > 0) body["pins"] = job.VigPins;
+                    body["frames"] = job.Frames;
+                    body["steps"] = job.Steps;
+                }
+                else if (job.Mode == "image")
                 {
                     if (refs.Count > 0) body["refs"] = refs.ToArray();
                     body["frames"] = 1;
@@ -1244,6 +1395,12 @@ namespace TelaStudio
                 body["sampler"] = job.Sampler;
                 body["cfg"] = job.Cfg;
                 body["crf"] = job.Crf;
+                if (chkWide.Checked && job.Mode != "image")
+                {
+                    body["window_frames"] = (int)numWinFrames.Value;
+                    body["window_overlap"] = (int)numWinOverlap.Value;
+                    body["window_blend"] = cboWinBlend.SelectedItem == null ? "auto" : cboWinBlend.SelectedItem.ToString();
+                }
                 if (job.Seed >= 0) body["seed"] = job.Seed;
 
                 string json = Core.ToJson(body);
