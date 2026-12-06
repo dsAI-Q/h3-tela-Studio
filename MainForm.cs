@@ -16,6 +16,7 @@ namespace TelaStudio
         TextBox txtTela, txtModels;
         Label lblExeState, lblStatus, lblMem;
         Button btnPickTela, btnPickModels, btnFree;
+        EnvReport envReport;   // 最近一次环境检测结果（不给空就说明还没查）
 
         // 页签
         TabControl tabs;
@@ -93,6 +94,7 @@ namespace TelaStudio
             {
                 CheckTela();
                 RefreshResources();
+                StartEnvCheckInBackground();
                 ShowAdCard();
                 tick = new System.Windows.Forms.Timer();
                 tick.Interval = 1000;
@@ -238,8 +240,53 @@ namespace TelaStudio
                 lblExeState.ForeColor = Color.FromArgb(255, 190, 190);
                 return;
             }
-            lblExeState.Text = "程序就绪　模型目录 " + (Directory.Exists(txtModels.Text) ? "存在" : "未找到");
-            lblExeState.ForeColor = Color.FromArgb(170, 255, 210);
+            lblExeState.Text = "程序就绪　模型目录 " + (Directory.Exists(txtModels.Text) ? "存在" : "未找到") + EnvTail();
+            lblExeState.ForeColor = (envReport != null && envReport.HasFatal)
+                ? Color.FromArgb(255, 190, 190)
+                : Color.FromArgb(170, 255, 210);
+        }
+
+        /// <summary>头部第三行只加一小段环境结论，不抢位置。</summary>
+        string EnvTail()
+        {
+            if (envReport == null) return "";
+            if (envReport.HasFatal) return "　环境：× " + envReport.Summary + "（点「环境检测」）";
+            if (envReport.WarnCount > 0) return "　环境：! " + envReport.Summary;
+            return "　环境：√ " + envReport.Summary;
+        }
+
+        void OpenEnvForm()
+        {
+            using (EnvForm dlg = new EnvForm(txtTela.Text.Trim(), txtModels.Text.Trim()))
+            {
+                dlg.ShowDialog(this);
+                envReport = dlg.Report;
+                if (dlg.Changed)
+                {
+                    try { serve.Stop(); } catch { }
+                    Log("环境有更新，已关掉 tela serve（下次生成会重新加载）");
+                }
+            }
+            CheckTela();
+            RefreshResources();
+        }
+
+        void StartEnvCheckInBackground()
+        {
+            string exe = txtTela.Text.Trim();
+            string md = txtModels.Text.Trim();
+            System.Threading.Thread t = new System.Threading.Thread(delegate ()
+            {
+                try
+                {
+                    EnvReport r = EnvCheck.Run(exe, md);
+                    envReport = r;
+                    try { BeginInvoke((Action)delegate { CheckTela(); }); } catch { }
+                }
+                catch { }
+            });
+            t.IsBackground = true;
+            t.Start();
         }
 
         // ---------------- 页签 ----------------
@@ -995,6 +1042,12 @@ namespace TelaStudio
             };
             f.Controls.Add(btnCancel);
 
+            Button btnEnv = new Button();
+            btnEnv.Text = "环境检测";
+            btnEnv.SetBounds(228, 10, 92, 34);
+            btnEnv.Click += delegate { OpenEnvForm(); };
+            f.Controls.Add(btnEnv);
+
             Button btnDl = new Button();
             btnDl.Text = "下载…";
             btnDl.SetBounds(326, 10, 76, 34);
@@ -1016,13 +1069,13 @@ namespace TelaStudio
             f.Controls.Add(btnFree);
 
             bar = new ProgressBar();
-            bar.SetBounds(414, 16, 240, 22);
+            bar.SetBounds(510, 16, 140, 22);
             bar.Style = ProgressBarStyle.Marquee;
             bar.MarqueeAnimationSpeed = 0;
             f.Controls.Add(bar);
 
             lblTimer = new Label();
-            lblTimer.SetBounds(640, 16, 120, 22);
+            lblTimer.SetBounds(660, 16, 100, 22);
             lblTimer.Text = "00:00";
             f.Controls.Add(lblTimer);
 
@@ -1238,6 +1291,9 @@ namespace TelaStudio
             string md = txtModels.Text.Trim();
             if (!Directory.Exists(Path.Combine(md, "diffusion_models"))) { Log("模型目录不对：缺 diffusion_models"); return; }
 
+            // 环境预检：缺关键项先说清楚，别让它跑到一半崩掉（可以坚持跑）
+            if (!EnvPreflight(md)) return;
+
             RenderJob job = BuildJob();
             if (job == null) return;
 
@@ -1253,6 +1309,48 @@ namespace TelaStudio
             worker = new Thread(delegate () { RunWorker(exe, md, ckpt, job); });
             worker.IsBackground = true;
             worker.Start();
+        }
+
+        /// <summary>生成前的环境预检。返回 false = 先别跑。</summary>
+        bool EnvPreflight(string modelsDir)
+        {
+            bool imageMode = tabs.SelectedIndex == 2;
+            if (imageMode && !HasImageVae(modelsDir))
+                Log("提示：没找到 2D 图片 VAE（vae\\minimax_h3_image_vae_fp16.safetensors）。" +
+                    "AI 生图会掉回 3D 视频 VAE，很可能报 400；用「环境检测」→「一键安装缺失项」补。");
+
+            if (envReport == null || !envReport.HasFatal) return true;
+
+            StringBuilder sb = new StringBuilder();
+            int n = 0;
+            foreach (EnvItem it in envReport.Items)
+            {
+                if (it.State != EnvState.Fail) continue;
+                sb.AppendLine("· " + it.Name + "：" + it.Detail);
+                n++;
+            }
+            string msg = "环境检测有 " + n + " 项缺失，很可能跑不出结果：\r\n\r\n" + sb.ToString()
+                + "\r\n现在去「环境检测」里装？\r\n（选「否」= 不管它照样试跑）";
+            DialogResult dr = MessageBox.Show(this, msg, "环境不完整",
+                MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+            if (dr == DialogResult.Yes) { OpenEnvForm(); return false; }
+            if (dr == DialogResult.Cancel) { Log("已取消：环境缺项没处理"); return false; }
+            Log("环境缺项没处理，按你的选择照样试跑");
+            return true;
+        }
+
+        /// <summary>models\vae 里有没有 2D 图片 VAE（静帧必需）。</summary>
+        static bool HasImageVae(string modelsDir)
+        {
+            try
+            {
+                string vd = Path.Combine(modelsDir, "vae");
+                if (!Directory.Exists(vd)) return false;
+                foreach (string f in Directory.GetFiles(vd, "*.safetensors"))
+                    if (Path.GetFileName(f).IndexOf("image_vae", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            }
+            catch { }
+            return false;
         }
 
         RenderJob BuildJob()
