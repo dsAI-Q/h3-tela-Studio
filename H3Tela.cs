@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.2.2";
+        public const string Version = "0.2.3";
         public const string Title = "大圣Ai · tela-Studio";
         public const string DefaultPort = "8765";
 
@@ -129,6 +129,8 @@ namespace TelaStudio
         public string OutputPath = "";
         public string Checkpoint = "";          // 空 = 按模式默认
         public string VramBudget = "";          // 空 = auto
+        public string RefCache = "";            // "" | auto | dna | dna:0,3
+        public double KeyUntil = -1;            // Viggle 锁定帧保持到（<0 = 不发）
     }
 
     public static class Core
@@ -220,6 +222,32 @@ namespace TelaStudio
             return Convert.ToString(d[key], CultureInfo.InvariantCulture);
         }
 
+        /// <summary>取嵌套对象（JSON 里的 {"tela": {...}}）。</summary>
+        public static Dictionary<string, object> Sub(Dictionary<string, object> d, string key)
+        {
+            if (d == null || !d.ContainsKey(key)) return null;
+            return d[key] as Dictionary<string, object>;
+        }
+
+        /// <summary>
+        /// 从 /v1/images/* 的返回里取第一张图的 base64。
+        /// 不同序列化器给出的数组类型不一样（object[] / ArrayList），两种都认。
+        /// </summary>
+        public static string FirstB64(Dictionary<string, object> r)
+        {
+            if (r == null || !r.ContainsKey("data") || r["data"] == null) return "";
+            object o = r["data"];
+            Dictionary<string, object> item = null;
+            object[] arr = o as object[];
+            if (arr != null && arr.Length > 0) item = arr[0] as Dictionary<string, object>;
+            else
+            {
+                System.Collections.IList list = o as System.Collections.IList;
+                if (list != null && list.Count > 0) item = list[0] as Dictionary<string, object>;
+            }
+            return item == null ? "" : GetStr(item, "b64_json");
+        }
+
         // ---------------- 路径 ----------------
 
         public static bool HasNonAscii(string s)
@@ -277,6 +305,138 @@ namespace TelaStudio
             try { Directory.CreateDirectory(day); } catch { }
             string name = "tela_" + mode + "_" + DateTime.Now.ToString("HHmmss") + ext;
             return UniquePath(Path.Combine(day, name));
+        }
+
+        // ---------------- tela 版本 / 帧数 ----------------
+
+        static readonly Dictionary<string, string> telaVerCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// 读 tela.exe 的版本（`--version` 不加载 CUDA，几十毫秒）。按路径缓存，避免每敲一个字就 spawn 一次。
+        /// 解析 "sfumato tela 0.4.27 (abi v2)" → "0.4.27"。
+        /// </summary>
+        public static string TelaVersion(string exe)
+        {
+            if (string.IsNullOrEmpty(exe)) return "";
+            lock (telaVerCache) { string v; if (telaVerCache.TryGetValue(exe, out v)) return v; }
+            string ver = "";
+            try
+            {
+                if (!File.Exists(exe)) return "";
+                ProcessStartInfo si = new ProcessStartInfo(exe, "--version");
+                si.UseShellExecute = false;
+                si.CreateNoWindow = true;
+                si.RedirectStandardOutput = true;
+                si.RedirectStandardError = true;
+                si.WorkingDirectory = Path.GetDirectoryName(exe);
+                using (Process p = Process.Start(si))
+                {
+                    string line = p.StandardOutput.ReadLine();
+                    try { p.StandardError.ReadLine(); } catch { }
+                    p.WaitForExit(8000);
+                    ver = ParseVersion(line);
+                }
+            }
+            catch { }
+            if (ver.Length > 0) lock (telaVerCache) { telaVerCache[exe] = ver; }
+            return ver;
+        }
+
+        /// <summary>从任意一行文字里挑出第一个 x.y[.z] 版本号。</summary>
+        public static string ParseVersion(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            foreach (string tok in text.Split(new char[] { ' ', '\t', '(', ')', ',' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string t = tok.Trim();
+                if (t.Length > 1 && (t[0] == 'v' || t[0] == 'V')) t = t.Substring(1);   // "v0.4.11"
+                int dots = 0; bool digits = t.Length > 0;
+                foreach (char c in t)
+                {
+                    if (c == '.') dots++;
+                    else if (c < '0' || c > '9') { digits = false; break; }
+                }
+                if (digits && dots >= 1) return t;
+            }
+            return "";
+        }
+
+        /// <summary>版本号比较：VersionAtLeast("0.4.27","0.4.24") == true。</summary>
+        public static bool VersionAtLeast(string have, string want)
+        {
+            if (string.IsNullOrEmpty(have)) return false;
+            string[] a = have.Split('.'), b = (want ?? "").Split('.');
+            int n = Math.Max(a.Length, b.Length);
+            for (int i = 0; i < n; i++)
+            {
+                int x = 0, y = 0;
+                if (i < a.Length) int.TryParse(a[i], out x);
+                if (i < b.Length) int.TryParse(b[i], out y);
+                if (x != y) return x > y;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// tela 的视频帧数只认 17k+5（22/39/56/73/124/209…）。给少了它会自己往上凑，
+        /// 结果就是「填 1 秒实际出 1.63 秒」，所以这里先对齐，界面显示真实时长。
+        /// </summary>
+        public static int SnapFrames(int want)
+        {
+            if (want <= 1) return want;            // 静帧
+            if (want <= 22) return 22;
+            int k = (want - 5 + 16) / 17;          // 向上取整到 17 的倍数
+            return 17 * k + 5;
+        }
+
+        public static double FramesToSeconds(int frames) { return frames / 24.0; }
+
+        // ---------------- 二进制 / DELETE ----------------
+
+        /// <summary>GET 二进制（下载 /v1/videos/{id}/content 的 mp4）。</summary>
+        public static byte[] HttpGetBytes(string url, int timeoutSec = 300)
+        {
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            req.Timeout = timeoutSec * 1000;
+            req.ReadWriteTimeout = timeoutSec * 1000;
+            req.Proxy = null;
+            using (WebResponse r = req.GetResponse())
+            using (Stream s = r.GetResponseStream())
+            using (MemoryStream ms = new MemoryStream())
+            {
+                byte[] buf = new byte[1 << 16];
+                int n;
+                while ((n = s.Read(buf, 0, buf.Length)) > 0) ms.Write(buf, 0, n);
+                return ms.ToArray();
+            }
+        }
+
+        public static string HttpDelete(string url, int timeoutSec = 30)
+        {
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            req.Method = "DELETE";
+            req.Timeout = timeoutSec * 1000;
+            req.Proxy = null;
+            try
+            {
+                using (WebResponse r = req.GetResponse())
+                using (Stream s = r.GetResponseStream())
+                using (StreamReader sr = new StreamReader(s, Encoding.UTF8))
+                    return sr.ReadToEnd();
+            }
+            catch (WebException we)
+            {
+                string body = "";
+                try
+                {
+                    if (we.Response != null)
+                        using (Stream es = we.Response.GetResponseStream())
+                        using (StreamReader er = new StreamReader(es, Encoding.UTF8))
+                            body = er.ReadToEnd();
+                }
+                catch { }
+                throw new Exception("HTTP DELETE 失败" + (body.Length > 0 ? "：" + body : ""), we);
+            }
         }
 
         // ---------------- 资源 ----------------
