@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.3.2";
+        public const string Version = "0.3.3";
         public const string Title = "大圣Ai · tela-Studio";
         public const string DefaultPort = "8765";
 
@@ -475,6 +475,27 @@ namespace TelaStudio
             wi = Math.Max(multiple, Math.Min(8192, wi));
             hi = Math.Max(multiple, Math.Min(8192, hi));
             w = wi; h = hi;
+        }
+
+        /// <summary>
+        /// pi-H3 的 DWD 适配器不是普通 LoRA：它自带整套 DiT 权重覆盖，
+        /// 必须走 --dwd-adapter，按 LoRA 挂会报
+        /// "contains DiT adapter weight overrides ... requires ':fold'"。
+        /// </summary>
+        public static bool IsDwdAdapter(string file)
+        {
+            if (string.IsNullOrEmpty(file)) return false;
+            string n = Path.GetFileName(file).ToLowerInvariant();
+            return n.IndexOf("dwd_adapter") >= 0 || n.IndexOf("pi_h3") >= 0;
+        }
+
+        /// <summary>DWD 适配器对应的步数（2step / 4step），默认 4。</summary>
+        public static int DwdSteps(string file)
+        {
+            string n = (file ?? "").ToLowerInvariant();
+            if (n.IndexOf("2step") >= 0) return 2;
+            if (n.IndexOf("4step") >= 0) return 4;
+            return 4;
         }
 
         /// <summary>tela 的视频帧数只认 17k+5（22/39/56/73/124/209…）。给少了它会自己往上凑，
