@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.3.7";
+        public const string Version = "0.3.8";
         public const string Title = "大圣Ai · tela-Studio";
         public const string DefaultPort = "8765";
 
@@ -489,6 +489,26 @@ namespace TelaStudio
                 return spec.Substring(0, colon);
             }
             return spec;
+        }
+
+        /// <summary>
+        /// 局部重绘的输出尺寸 = 底图尺寸（宽高各自向下对齐 32）。
+        /// 抽出来是为了界面显示和自检用同一套算法，不各写一份。
+        /// </summary>
+        public static bool InpaintSize(string imgPath, out int w, out int h)
+        {
+            w = 0; h = 0;
+            if (string.IsNullOrEmpty(imgPath) || !File.Exists(imgPath)) return false;
+            try
+            {
+                using (System.Drawing.Image im = System.Drawing.Image.FromFile(imgPath))
+                {
+                    w = im.Width - im.Width % 32;
+                    h = im.Height - im.Height % 32;
+                    return w > 0 && h > 0;
+                }
+            }
+            catch { return false; }
         }
 
         /// <summary>
