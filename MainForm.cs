@@ -20,7 +20,28 @@ namespace TelaStudio
 
         // 页签
         TabControl tabs;
-        TabPage tabRef, tabFL, tabImg, tabViggle;
+        TabPage tabRef, tabFL, tabImg, tabViggle, tabInpaint, tabBoard;
+
+        // 局部重绘（第 5 页）
+        TextBox txtCanvas, txtMask, txtPromptInp;
+        NumericUpDown numDenoise;
+        CheckBox chkFaceFix, chkDiffDiff;
+        Button btnPickCanvas, btnPickMask, btnMakeMask;
+
+        // 分镜（第 6 页）
+        ListBox lstShots, lstShotRefs;
+        TextBox txtBoardPrompt, txtBoardFirst;
+        NumericUpDown numShotSec;
+        CheckBox chkShotChain;
+        ComboBox cboShotRefMod;
+        Button btnShotAdd, btnShotDup, btnShotDel, btnShotUp, btnShotDown, btnShotExport;
+        Button btnShotRefAdd, btnShotRefClear, btnShotApply;
+        List<Shot> shots = new List<Shot>();
+        int shotIndex = -1;
+
+        // RefMod（Ref2VA 页）
+        ComboBox cboRefMod;
+        NumericUpDown numRefModStrength;
         RadioButton rbVigSwap, rbVigEdit;
         TextBox txtVigSrc, txtVigPins, txtPromptVig;
         ListBox lstVigRefs;
@@ -76,6 +97,14 @@ namespace TelaStudio
         public string AutoOut = "";
         public bool AutoRun;
 
+        // v0.3.0：局部重绘 / RefMod / 分镜
+        public string AutoCanvas = "";
+        public string AutoMask = "";
+        public double AutoDenoise = 0.6;
+        public bool AutoFaceFix, AutoDiffDiff;
+        public string AutoRefMod = "";
+        public string AutoShotsFile = "";
+
         public MainForm()
         {
             Text = AppInfo.Title + " " + AppInfo.Version;
@@ -95,6 +124,7 @@ namespace TelaStudio
             {
                 CheckTela();
                 RefreshResources();
+                SyncMode();
                 StartEnvCheckInBackground();
                 ShowAdCard();
                 tick = new System.Windows.Forms.Timer();
@@ -370,6 +400,44 @@ namespace TelaStudio
             chkAspectRef.SetBounds(12, 276, 660, 24);
             tabRef.Controls.Add(chkAspectRef);
 
+            // RefMod：把参考图固化成"角色调制"，比每次丢图更稳
+            Label rm1 = new Label();
+            rm1.Text = "RefMod（可选，固化角色）";
+            rm1.SetBounds(12, 304, 180, 20);
+            tabRef.Controls.Add(rm1);
+
+            cboRefMod = new ComboBox();
+            cboRefMod.SetBounds(196, 302, 300, 24);
+            cboRefMod.DropDownStyle = ComboBoxStyle.DropDownList;
+            tabRef.Controls.Add(cboRefMod);
+
+            Label rm2 = new Label();
+            rm2.Text = "强度";
+            rm2.SetBounds(506, 305, 40, 20);
+            tabRef.Controls.Add(rm2);
+
+            numRefModStrength = new NumericUpDown();
+            numRefModStrength.SetBounds(548, 302, 64, 24);
+            numRefModStrength.DecimalPlaces = 2;
+            numRefModStrength.Increment = 0.1m;
+            numRefModStrength.Minimum = 0.1m;
+            numRefModStrength.Maximum = 2m;
+            numRefModStrength.Value = 1m;
+            tabRef.Controls.Add(numRefModStrength);
+
+            Button rmBtn = new Button();
+            rmBtn.Text = "生成 RefMod…";
+            rmBtn.SetBounds(622, 301, 120, 26);
+            rmBtn.Click += delegate { OpenRefModDialog(); };
+            tabRef.Controls.Add(rmBtn);
+
+            Label rm3 = new Label();
+            rm3.Text = "先点「生成 RefMod…」用几张图做一个";
+            rm3.ForeColor = Color.Gray;
+            rm3.SetBounds(752, 305, 250, 20);
+            tabRef.Controls.Add(rm3);
+            // 页签只有 356 高，RefMod 行放在 302，别再加东西
+
             // FL2VA
             tabFL = new TabPage("首尾帧 FL2VA");
             tabFL.BackColor = Color.White;
@@ -591,7 +659,431 @@ namespace TelaStudio
             txtPromptVig = MakePrompt();
             txtPromptVig.SetBounds(12, 252, 996, 60);
             tabViggle.Controls.Add(txtPromptVig);
+
+            BuildInpaintTab();
+            BuildBoardTab();
         }
+
+        // ---------------- 第 5 页签：局部重绘 / 人脸修复 ----------------
+
+        void BuildInpaintTab()
+        {
+            tabInpaint = new TabPage("局部重绘");
+            tabInpaint.BackColor = Color.White;
+            tabs.TabPages.Add(tabInpaint);
+
+            Label c1 = new Label();
+            c1.Text = "底图（要改的图，必填；拖进来也行）";
+            c1.SetBounds(12, 8, 400, 20);
+            tabInpaint.Controls.Add(c1);
+
+            txtCanvas = new TextBox();
+            txtCanvas.SetBounds(12, 30, 700, 24);
+            txtCanvas.AllowDrop = true;
+            txtCanvas.DragEnter += delegate(object s, DragEventArgs e)
+            { e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; };
+            txtCanvas.DragDrop += delegate(object s, DragEventArgs e)
+            {
+                string[] fs = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (fs != null && fs.Length > 0) txtCanvas.Text = fs[0];
+            };
+            tabInpaint.Controls.Add(txtCanvas);
+
+            btnPickCanvas = new Button();
+            btnPickCanvas.Text = "选择…";
+            btnPickCanvas.SetBounds(720, 29, 80, 26);
+            btnPickCanvas.Click += delegate
+            {
+                OpenFileDialog d = new OpenFileDialog();
+                d.Filter = "图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp";
+                if (d.ShowDialog(this) == DialogResult.OK) txtCanvas.Text = d.FileName;
+            };
+            tabInpaint.Controls.Add(btnPickCanvas);
+
+            Label c2 = new Label();
+            c2.Text = "蒙版（白色 = 要重绘的区域，必填）";
+            c2.SetBounds(12, 62, 500, 20);
+            tabInpaint.Controls.Add(c2);
+
+            txtMask = new TextBox();
+            txtMask.SetBounds(12, 84, 560, 24);
+            tabInpaint.Controls.Add(txtMask);
+
+            btnMakeMask = new Button();
+            btnMakeMask.Text = "框选生成…";
+            btnMakeMask.SetBounds(580, 83, 100, 26);
+            btnMakeMask.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
+            btnMakeMask.Click += delegate { MakeMask(); };
+            tabInpaint.Controls.Add(btnMakeMask);
+
+            btnPickMask = new Button();
+            btnPickMask.Text = "已有蒙版…";
+            btnPickMask.SetBounds(688, 83, 100, 26);
+            btnPickMask.Click += delegate
+            {
+                OpenFileDialog d = new OpenFileDialog();
+                d.Filter = "图片|*.png;*.jpg;*.jpeg;*.bmp";
+                if (d.ShowDialog(this) == DialogResult.OK) txtMask.Text = d.FileName;
+            };
+            tabInpaint.Controls.Add(btnPickMask);
+
+            Label c3 = new Label();
+            c3.Text = "重绘强度";
+            c3.SetBounds(12, 118, 70, 20);
+            tabInpaint.Controls.Add(c3);
+
+            numDenoise = new NumericUpDown();
+            numDenoise.SetBounds(84, 116, 70, 24);
+            numDenoise.DecimalPlaces = 2;
+            numDenoise.Increment = 0.05m;
+            numDenoise.Minimum = 0m;
+            numDenoise.Maximum = 1m;
+            numDenoise.Value = 0.60m;
+            tabInpaint.Controls.Add(numDenoise);
+
+            Label c3h = new Label();
+            c3h.Text = "0.4 微调 / 0.6 常规 / 0.9 大改";
+            c3h.ForeColor = Color.Gray;
+            c3h.SetBounds(160, 120, 220, 20);
+            tabInpaint.Controls.Add(c3h);
+
+            chkFaceFix = new CheckBox();
+            chkFaceFix.Text = "人脸修复（FaceFix：把蒙版区域裁出来放大重绘再贴回，人脸更清楚）";
+            chkFaceFix.SetBounds(390, 117, 600, 24);
+            tabInpaint.Controls.Add(chkFaceFix);
+
+            chkDiffDiff = new CheckBox();
+            chkDiffDiff.Text = "差分扩散（DiffDiffusion，边缘更稳，慢一点）";
+            chkDiffDiff.SetBounds(12, 146, 400, 24);
+            tabInpaint.Controls.Add(chkDiffDiff);
+
+            Label c4 = new Label();
+            c4.Text = "提示词（描述重绘后应该长什么样）";
+            c4.SetBounds(12, 174, 400, 20);
+            tabInpaint.Controls.Add(c4);
+
+            txtPromptInp = MakePrompt();
+            txtPromptInp.SetBounds(12, 196, 996, 120);
+            tabInpaint.Controls.Add(txtPromptInp);
+
+            Label c5 = new Label();
+            c5.Text = "说明：局部重绘走的是「AI 生图」内核（静帧）。第一次改一张 832×480 约 20 秒；同一底图连着改第二处会快很多。";
+            c5.ForeColor = Color.Gray;
+            c5.SetBounds(12, 322, 996, 20);
+            tabInpaint.Controls.Add(c5);
+        }
+
+        void MakeMask()
+        {
+            string canvas = txtCanvas.Text.Trim();
+            if (canvas.Length == 0 || !File.Exists(canvas)) { MessageBox.Show(this, "先选一张底图", "提示"); return; }
+            using (MaskDialog d = new MaskDialog(canvas))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                txtMask.Text = d.MaskPath + d.MaskSuffix;   // 后缀是 :invert / :feather=N，直接给 tela
+                Log("已生成蒙版：" + d.MaskPath + d.MaskSuffix);
+            }
+        }
+
+        // ---------------- 第 6 页签：分镜 ----------------
+
+        void BuildBoardTab()
+        {
+            tabBoard = new TabPage("分镜");
+            tabBoard.BackColor = Color.White;
+            tabs.TabPages.Add(tabBoard);
+
+            Label b0 = new Label();
+            b0.Text = "镜头列表（按顺序生成，最后拼成一个 mp4）";
+            b0.SetBounds(12, 6, 400, 20);
+            tabBoard.Controls.Add(b0);
+
+            lstShots = new ListBox();
+            lstShots.SetBounds(12, 26, 450, 196);
+            lstShots.HorizontalScrollbar = true;
+            lstShots.SelectedIndexChanged += delegate { SelectShot(); };
+            tabBoard.Controls.Add(lstShots);
+
+            btnShotAdd = new Button(); btnShotAdd.Text = "新镜头";
+            btnShotAdd.SetBounds(12, 228, 80, 26);
+            btnShotAdd.Click += delegate { AddShot(); };
+            tabBoard.Controls.Add(btnShotAdd);
+
+            btnShotDup = new Button(); btnShotDup.Text = "复制";
+            btnShotDup.SetBounds(98, 228, 60, 26);
+            btnShotDup.Click += delegate { DuplicateShot(); };
+            tabBoard.Controls.Add(btnShotDup);
+
+            btnShotDel = new Button(); btnShotDel.Text = "删除";
+            btnShotDel.SetBounds(164, 228, 60, 26);
+            btnShotDel.Click += delegate { DeleteShot(); };
+            tabBoard.Controls.Add(btnShotDel);
+
+            btnShotUp = new Button(); btnShotUp.Text = "上移";
+            btnShotUp.SetBounds(230, 228, 60, 26);
+            btnShotUp.Click += delegate { MoveShot(-1); };
+            tabBoard.Controls.Add(btnShotUp);
+
+            btnShotDown = new Button(); btnShotDown.Text = "下移";
+            btnShotDown.SetBounds(296, 228, 60, 26);
+            btnShotDown.Click += delegate { MoveShot(1); };
+            tabBoard.Controls.Add(btnShotDown);
+
+            btnShotExport = new Button(); btnShotExport.Text = "导出 storyboard.json";
+            btnShotExport.SetBounds(362, 228, 100, 26);
+            btnShotExport.Click += delegate { ExportStoryboard(); };
+            tabBoard.Controls.Add(btnShotExport);
+
+            Label b1 = new Label();
+            b1.Text = "当前镜头：提示词";
+            b1.SetBounds(478, 6, 300, 20);
+            tabBoard.Controls.Add(b1);
+
+            TextBox tb = MakePrompt();
+            txtBoardPrompt = tb;
+            tb.SetBounds(478, 28, 510, 108);
+            tabBoard.Controls.Add(tb);
+
+            Label b2 = new Label(); b2.Text = "时长(秒)";
+            b2.SetBounds(478, 144, 70, 20);
+            tabBoard.Controls.Add(b2);
+
+            numShotSec = new NumericUpDown();
+            numShotSec.SetBounds(546, 142, 70, 24);
+            numShotSec.DecimalPlaces = 2;
+            numShotSec.Increment = 0.25m;
+            numShotSec.Minimum = 0.5m;
+            numShotSec.Maximum = 30m;
+            numShotSec.Value = 2m;
+            tabBoard.Controls.Add(numShotSec);
+
+            chkShotChain = new CheckBox();
+            chkShotChain.Text = "接上一镜（用上一镜最后一帧当首帧）";
+            chkShotChain.SetBounds(626, 143, 300, 24);
+            chkShotChain.Checked = true;
+            tabBoard.Controls.Add(chkShotChain);
+
+            Label b3 = new Label(); b3.Text = "首帧(可选)";
+            b3.SetBounds(478, 174, 80, 20);
+            tabBoard.Controls.Add(b3);
+
+            txtBoardFirst = new TextBox();
+            txtBoardFirst.SetBounds(556, 172, 350, 24);
+            tabBoard.Controls.Add(txtBoardFirst);
+
+            Button bf = new Button();
+            bf.Text = "选择…";
+            bf.SetBounds(912, 171, 76, 26);
+            bf.Click += delegate
+            {
+                OpenFileDialog d = new OpenFileDialog();
+                d.Filter = "图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp";
+                if (d.ShowDialog(this) == DialogResult.OK) txtBoardFirst.Text = d.FileName;
+            };
+            tabBoard.Controls.Add(bf);
+
+            Label b4 = new Label(); b4.Text = "参考图(可选)";
+            b4.SetBounds(478, 204, 90, 20);
+            tabBoard.Controls.Add(b4);
+
+            lstShotRefs = new ListBox();
+            lstShotRefs.SetBounds(478, 224, 400, 66);
+            lstShotRefs.HorizontalScrollbar = true;
+            tabBoard.Controls.Add(lstShotRefs);
+
+            btnShotRefAdd = new Button();
+            btnShotRefAdd.Text = "添加…";
+            btnShotRefAdd.SetBounds(886, 224, 102, 26);
+            btnShotRefAdd.Click += delegate
+            {
+                OpenFileDialog d = new OpenFileDialog();
+                d.Filter = "图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp";
+                d.Multiselect = true;
+                if (d.ShowDialog(this) == DialogResult.OK)
+                    foreach (string f in d.FileNames)
+                        if (lstShotRefs.Items.Count < 9) lstShotRefs.Items.Add(f);
+            };
+            tabBoard.Controls.Add(btnShotRefAdd);
+
+            btnShotRefClear = new Button();
+            btnShotRefClear.Text = "清空";
+            btnShotRefClear.SetBounds(886, 254, 102, 26);
+            btnShotRefClear.Click += delegate { lstShotRefs.Items.Clear(); };
+            tabBoard.Controls.Add(btnShotRefClear);
+
+            Label b5 = new Label(); b5.Text = "RefMod(可选)";
+            b5.SetBounds(478, 296, 90, 20);
+            tabBoard.Controls.Add(b5);
+
+            cboShotRefMod = new ComboBox();
+            cboShotRefMod.SetBounds(570, 294, 260, 24);
+            cboShotRefMod.DropDownStyle = ComboBoxStyle.DropDownList;
+            tabBoard.Controls.Add(cboShotRefMod);
+
+            btnShotApply = new Button();
+            btnShotApply.Text = "存回当前镜头";
+            btnShotApply.SetBounds(840, 293, 148, 26);
+            btnShotApply.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
+            btnShotApply.Click += delegate { ApplyShot(); };
+            tabBoard.Controls.Add(btnShotApply);
+
+            Label b6 = new Label();
+            b6.Text = "提示：每镜提示词独立；勾「接上一镜」会把上一镜最后一帧当首帧，故事才连得上。";
+            b6.ForeColor = Color.Gray;
+            b6.SetBounds(12, 262, 460, 40);
+            tabBoard.Controls.Add(b6);
+        }
+
+        // ---- 分镜数据操作 ----
+
+        string CurrentMode()
+        {
+            switch (tabs.SelectedIndex)
+            {
+                case 0: return "ref2va";
+                case 1: return "fl2va";
+                case 2: return "image";
+                case 3: return "viggle";
+                case 4: return "inpaint";
+                default: return "board";
+            }
+        }
+
+        void RefreshShotList()
+        {
+            if (lstShots == null) return;
+            int keep = lstShots.SelectedIndex;
+            lstShots.BeginUpdate();
+            lstShots.Items.Clear();
+            for (int i = 0; i < shots.Count; i++) lstShots.Items.Add(shots[i].Label(i));
+            lstShots.EndUpdate();
+            if (shots.Count > 0)
+            {
+                if (keep < 0 || keep >= shots.Count) keep = 0;
+                lstShots.SelectedIndex = keep;
+            }
+        }
+
+        void AddShot()
+        {
+            ApplyShot();
+            Shot s = new Shot();
+            s.Prompt = "";
+            s.Frames = Core.SnapFrames((int)Math.Round((double)numShotSec.Value * 24));
+            s.Chain = chkShotChain.Checked;
+            shots.Add(s);
+            RefreshShotList();
+            lstShots.SelectedIndex = shots.Count - 1;
+        }
+
+        void DuplicateShot()
+        {
+            if (shotIndex < 0 || shotIndex >= shots.Count) return;
+            ApplyShot();
+            Shot src = shots[shotIndex];
+            Shot s = new Shot();
+            s.Prompt = src.Prompt; s.Frames = src.Frames; s.FirstFrame = src.FirstFrame;
+            s.RefMod = src.RefMod; s.RefModStrength = src.RefModStrength; s.Chain = src.Chain;
+            s.Refs = new List<string>(src.Refs);
+            shots.Insert(shotIndex + 1, s);
+            RefreshShotList();
+            lstShots.SelectedIndex = shotIndex + 1;
+        }
+
+        void DeleteShot()
+        {
+            if (shotIndex < 0 || shotIndex >= shots.Count) return;
+            shots.RemoveAt(shotIndex);
+            shotIndex = -1;
+            RefreshShotList();
+        }
+
+        void MoveShot(int delta)
+        {
+            if (shotIndex < 0) return;
+            int j = shotIndex + delta;
+            if (j < 0 || j >= shots.Count) return;
+            Shot a = shots[shotIndex];
+            shots[shotIndex] = shots[j];
+            shots[j] = a;
+            RefreshShotList();
+            lstShots.SelectedIndex = j;
+        }
+
+        void SelectShot()
+        {
+            int i = lstShots.SelectedIndex;
+            shotIndex = i;
+            if (i < 0 || i >= shots.Count) return;
+            Shot s = shots[i];
+            txtBoardPrompt.Text = s.Prompt;
+            numShotSec.Value = (decimal)Math.Max(0.5, Math.Min(30.0, Core.FramesToSeconds(s.Frames)));
+            chkShotChain.Checked = s.Chain;
+            txtBoardFirst.Text = s.FirstFrame;
+            lstShotRefs.Items.Clear();
+            foreach (string r in s.Refs) lstShotRefs.Items.Add(r);
+            SelectComboItem(cboShotRefMod, s.RefMod);
+        }
+
+        void ApplyShot()
+        {
+            if (shotIndex < 0 || shotIndex >= shots.Count) return;
+            Shot s = shots[shotIndex];
+            s.Prompt = txtBoardPrompt.Text.Trim();
+            s.Frames = Core.SnapFrames((int)Math.Round((double)numShotSec.Value * 24));
+            s.Chain = chkShotChain.Checked;
+            s.FirstFrame = txtBoardFirst.Text.Trim();
+            s.Refs.Clear();
+            foreach (object o in lstShotRefs.Items) s.Refs.Add(o.ToString());
+            s.RefMod = ComboValue(cboShotRefMod);
+            s.RefModStrength = 1.0;
+            int i = shotIndex;
+            lstShots.BeginUpdate();
+            lstShots.Items[i] = s.Label(i);
+            lstShots.EndUpdate();
+        }
+
+        static void SelectComboItem(ComboBox c, string value)
+        {
+            if (c == null) return;
+            if (string.IsNullOrEmpty(value)) { c.SelectedIndex = 0; return; }
+            for (int i = 0; i < c.Items.Count; i++)
+                if (c.Items[i].ToString() == value) { c.SelectedIndex = i; return; }
+            c.SelectedIndex = 0;
+        }
+
+        static string ComboValue(ComboBox c)
+        {
+            if (c == null || c.SelectedIndex <= 0) return "";
+            return c.SelectedItem.ToString();
+        }
+
+        void ExportStoryboard()
+        {
+            if (shots.Count == 0) { MessageBox.Show(this, "还没有镜头", "提示"); return; }
+            ApplyShot();
+            try
+            {
+                List<object> arr = new List<object>();
+                foreach (Shot s in shots)
+                {
+                    Dictionary<string, object> o = new Dictionary<string, object>();
+                    o["prompt"] = s.Prompt;
+                    o["frames"] = s.Frames;
+                    if (s.Refs.Count > 0) o["ref"] = s.Refs.ToArray();
+                    if (!string.IsNullOrEmpty(s.FirstFrame)) o["first_frame"] = s.FirstFrame;
+                    if (!string.IsNullOrEmpty(s.RefMod)) o["refmod"] = s.RefMod;
+                    o["chain"] = s.Chain;
+                    arr.Add(o);
+                }
+                string path = Core.UniquePath(Path.Combine(AppInfo.DataDir, "storyboard.json"));
+                File.WriteAllText(path, Core.ToJson(arr), new UTF8Encoding(false));
+                Log("已导出：" + path + "（可直接给命令行 tela render --shots @" + path + "）");
+                MessageBox.Show(this, "已导出：\r\n" + path, "完成");
+            }
+            catch (Exception ex) { MessageBox.Show(this, "导出失败：" + ex.Message, "提示"); }
+        }
+
 
         void SyncImgMode()
         {
@@ -1186,19 +1678,37 @@ namespace TelaStudio
             catch { }
             cboLora.SelectedIndex = 0;
             RefreshLoraHint();
+            RefreshRefModLists();
         }
 
         void SyncMode()
         {
             if (lblSec == null) return;
-            // AI 生图没有时长概念，把「时长(秒)」那组藏起来
-            bool video = tabs.SelectedIndex != 2;
+            // 静帧/局部重绘/分镜没有统一的"时长"概念：
+            //  image = 静帧；inpaint = 单张；board = 每镜自己有时长
+            string m = CurrentMode();
+            bool video = m == "ref2va" || m == "fl2va" || m == "viggle";
             lblSec.Visible = video;
             numSec.Visible = video;
             lblFps.Visible = video;
         }
 
         // ---------------- 生成 ----------------
+
+        /// <summary>给 --tab 用：启动时停在指定页签（不做别的）。</summary>
+        public void ShowTab(string name)
+        {
+            switch ((name ?? "").ToLowerInvariant())
+            {
+                case "ref2va": tabs.SelectedIndex = 0; break;
+                case "fl2va": tabs.SelectedIndex = 1; break;
+                case "image": tabs.SelectedIndex = 2; break;
+                case "viggle": tabs.SelectedIndex = 3; break;
+                case "inpaint": tabs.SelectedIndex = 4; break;
+                case "board": tabs.SelectedIndex = 5; break;
+            }
+            SyncMode();
+        }
 
         /// <summary>给 --auto-run 用：直接设程序路径。</summary>
         public void SetTelaPath(string p) { txtTela.Text = p; }
@@ -1213,7 +1723,24 @@ namespace TelaStudio
             {
                 if (AutoMode == "fl2va") tabs.SelectedIndex = 1;
                 else if (AutoMode == "image") tabs.SelectedIndex = 2;
+                else if (AutoMode == "viggle") tabs.SelectedIndex = 3;
+                else if (AutoMode == "inpaint") tabs.SelectedIndex = 4;
+                else if (AutoMode == "board") tabs.SelectedIndex = 5;
                 else tabs.SelectedIndex = 0;
+
+                if (AutoMode == "inpaint")
+                {
+                    if (AutoPrompt.Length > 0) txtPromptInp.Text = AutoPrompt;
+                    if (AutoCanvas.Length > 0) txtCanvas.Text = AutoCanvas;
+                    if (AutoMask.Length > 0) txtMask.Text = AutoMask;
+                    numDenoise.Value = (decimal)Math.Max(0.0, Math.Min(1.0, AutoDenoise));
+                    chkFaceFix.Checked = AutoFaceFix;
+                    chkDiffDiff.Checked = AutoDiffDiff;
+                }
+                else if (AutoMode == "board")
+                {
+                    LoadShotsFromFile(AutoShotsFile);
+                }
 
                 if (AutoMode == "fl2va")
                 {
@@ -1255,6 +1782,17 @@ namespace TelaStudio
                         if (cboLora.Items[i].ToString().IndexOf(AutoLora, StringComparison.OrdinalIgnoreCase) >= 0)
                         { cboLora.SelectedIndex = i; break; }
                 }
+                if (AutoRefMod.Length > 0)
+                {
+                    string nm = AutoRefMod;
+                    double strength = 1.0;
+                    int ci = nm.LastIndexOf(':');
+                    if (ci > 0) { double.TryParse(nm.Substring(ci + 1), out strength); nm = nm.Substring(0, ci); }
+                    if (!cboRefMod.Items.Contains(nm)) cboRefMod.Items.Add(nm);
+                    SelectComboItem(cboRefMod, nm);
+                    numRefModStrength.Value = (decimal)Math.Max(0.1, Math.Min(2.0, strength));
+                    Log("RefMod：" + nm + "　强度 " + strength.ToString("0.00"));
+                }
                 RefreshFps();
                 Log("无人值守模式：开始执行");
                 StartJob();
@@ -1267,7 +1805,9 @@ namespace TelaStudio
 
         string CurrentCheckpointForMode()
         {
-            string mode = tabs.SelectedIndex == 0 ? "ref2va" : (tabs.SelectedIndex == 1 ? "fl2va" : (tabs.SelectedIndex == 2 ? "image" : "viggle"));
+            string mode = CurrentMode();
+            if (mode == "inpaint") mode = "image";        // 局部重绘用 image 内核
+            if (mode == "board") mode = "ref2va";         // 分镜按 ref2va 内核跑（每镜可带参考图）
             if (cboCkpt.SelectedItem == null) return "";
             string sel = cboCkpt.SelectedItem.ToString();
             if (sel.IndexOf("ref2va", StringComparison.OrdinalIgnoreCase) >= 0 && mode == "ref2va") return sel;
@@ -1404,12 +1944,25 @@ namespace TelaStudio
             return false;
         }
 
+        string PromptFor(string mode)
+        {
+            switch (mode)
+            {
+                case "ref2va": return txtPromptRef.Text.Trim();
+                case "fl2va": return txtPromptFL.Text.Trim();
+                case "image": return txtPromptImg.Text.Trim();
+                case "viggle": return txtPromptVig.Text.Trim();
+                case "inpaint": return txtPromptInp.Text.Trim();
+                default: return "";     // board 每镜各自有提示词
+            }
+        }
+
         RenderJob BuildJob()
         {
             RenderJob j = new RenderJob();
-            j.Mode = tabs.SelectedIndex == 0 ? "ref2va" : (tabs.SelectedIndex == 1 ? "fl2va" : (tabs.SelectedIndex == 2 ? "image" : "viggle"));
-            j.Prompt = (j.Mode == "ref2va" ? txtPromptRef.Text : (j.Mode == "fl2va" ? txtPromptFL.Text : (j.Mode == "image" ? txtPromptImg.Text : txtPromptVig.Text))).Trim();
-            if (j.Prompt.Length == 0) { MessageBox.Show(this, "请先填提示词", "提示"); return null; }
+            j.Mode = CurrentMode();
+            j.Prompt = PromptFor(j.Mode);
+            if (j.Mode != "board" && j.Prompt.Length == 0) { MessageBox.Show(this, "请先填提示词", "提示"); return null; }
             if (j.Mode == "ref2va")
             {
                 foreach (object o in lstRefs.Items) j.Refs.Add(o.ToString());
@@ -1446,8 +1999,55 @@ namespace TelaStudio
                 j.VigPins = txtVigPins.Text.Trim();
                 foreach (object o in lstVigRefs.Items) j.VigRefs.Add(o.ToString());
             }
+            else if (j.Mode == "inpaint")
+            {
+                string canvas = txtCanvas.Text.Trim();
+                if (canvas.Length == 0 || !File.Exists(canvas))
+                { MessageBox.Show(this, "局部重绘要先选一张底图", "提示"); return null; }
+                if (txtMask.Text.Trim().Length == 0)
+                { MessageBox.Show(this, "先框选一块要重绘的区域（点「框选生成…」）：局部重绘必须有蒙版，人脸修复也要", "提示"); return null; }
+                string mask = txtMask.Text.Trim();
+                if (mask.Length > 0)
+                {
+                    // 允许带 :invert / :feather=N 后缀（盘符的冒号不算后缀）
+                    string suffix;
+                    string pathOnly = Core.SplitMaskSpec(mask, out suffix);
+                    if (!File.Exists(pathOnly))
+                    { MessageBox.Show(this, "蒙版文件不存在：" + pathOnly, "提示"); return null; }
+                }
+                j.CanvasPath = canvas;
+                j.MaskSpec = mask;
+                j.Denoise = (double)numDenoise.Value;
+                j.FaceFix = chkFaceFix.Checked;
+                j.DiffDiffusion = chkDiffDiff.Checked;
+            }
+            else if (j.Mode == "board")
+            {
+                ApplyShot();
+                if (shots.Count == 0) { MessageBox.Show(this, "分镜里还没有镜头，先点「新镜头」", "提示"); return null; }
+                for (int i = 0; i < shots.Count; i++)
+                {
+                    if (shots[i].Prompt.Trim().Length == 0)
+                    { MessageBox.Show(this, "第 " + (i + 1) + " 个镜头没写提示词", "提示"); return null; }
+                    j.Shots.Add(shots[i]);
+                }
+                j.Prompt = shots[0].Prompt;
+            }
             j.Width = (int)numW.Value;
             j.Height = (int)numH.Value;
+            if (j.Mode == "inpaint")
+            {
+                // 局部重绘按底图尺寸走，避免被裁
+                try
+                {
+                    using (Image im = Image.FromFile(j.CanvasPath))
+                    {
+                        j.Width = im.Width - im.Width % 32;
+                        j.Height = im.Height - im.Height % 32;
+                    }
+                }
+                catch { }
+            }
 
             // 按首图比例：保持总像素量，宽高各对齐 32
             if (j.Mode == "ref2va" && chkAspectRef.Checked && j.Refs.Count > 0)
@@ -1462,7 +2062,14 @@ namespace TelaStudio
                 if (ApplyAspect(j.FirstFrame, j.Width, j.Height, out w, out h))
                 { j.Width = w; j.Height = h; numW.Value = w; numH.Value = h; }
             }
-            j.Frames = j.Mode == "image" ? 1 : Core.SnapFrames((int)Math.Round((double)numSec.Value * 24));
+            if (j.Mode == "image" || j.Mode == "inpaint") j.Frames = 1;
+            else if (j.Mode == "board")
+            {
+                int total = 0;
+                foreach (Shot s in j.Shots) total += s.Frames;
+                j.Frames = total;
+            }
+            else j.Frames = Core.SnapFrames((int)Math.Round((double)numSec.Value * 24));
             j.Steps = (int)numSteps.Value;
             j.Sampler = SamplerName();
             j.Cfg = (double)numCfg.Value;
@@ -1472,9 +2079,27 @@ namespace TelaStudio
             j.RefCache = cboRefCache.SelectedIndex <= 0 ? ""
                 : (cboRefCache.SelectedIndex == 1 ? "auto" : (cboRefCache.SelectedIndex == 2 ? "dna" : "dna:0,3"));
             j.KeyUntil = j.Mode == "viggle" && numKeyUntil != null ? (double)numKeyUntil.Value : -1;
+
+            // 局部重绘 → 引擎级 options
+            if (j.Mode == "inpaint")
+            {
+                j.Options.Add("canvas=" + j.CanvasPath);
+                if (!string.IsNullOrEmpty(j.MaskSpec)) j.Options.Add("mask=" + j.MaskSpec);
+                j.Options.Add("denoise=" + j.Denoise.ToString("0.00"));
+                if (j.FaceFix) j.Options.Add("facefix=on");
+                if (j.DiffDiffusion) j.Options.Add("diff-diffusion=on");
+            }
+            // Ref2VA 页选了 RefMod 就带上（可和参考图一起用）
+            if (j.Mode == "ref2va" && cboRefMod != null && cboRefMod.SelectedIndex > 0)
+            {
+                string nm = cboRefMod.SelectedItem.ToString();
+                j.Options.Add("refmod=" + nm + ":" + ((double)numRefModStrength.Value).ToString("0.00"));
+            }
+
+            string ext = (j.Mode == "image" || j.Mode == "inpaint") ? ".png" : ".mp4";
             j.OutputPath = AutoOut.Length > 0
                 ? Core.UniquePath(AutoOut)
-                : Core.UniquePath(Core.MakeDefaultOutput(j.Mode, j.Mode == "image" ? ".png" : ".mp4"));
+                : Core.UniquePath(Core.MakeDefaultOutput(j.Mode, ext));
             if (cboLora.SelectedIndex > 0) j.Lora = cboLora.SelectedItem.ToString();
             return j;
         }
@@ -1496,6 +2121,9 @@ namespace TelaStudio
                 {
                     SetStatus("复用已就绪的 tela serve（KV 缓存生效）…");
                 }
+
+                // 分镜：每镜单独渲染再拼接（tela 的 --shots 只在命令行侧，HTTP 接口没有）
+                if (job.Mode == "board") { RunStoryboard(job); return; }
 
                 // 参考图转 ASCII（转存出来的副本任务结束会删掉，原图不动）
                 List<string> refs = new List<string>();
@@ -1521,6 +2149,29 @@ namespace TelaStudio
                 if (first.Length > 0) { string n1; string s1 = Core.SafePath(first, out n1); if (n1.Length > 0) Log(n1); if (s1 != first) tempRefs.Add(s1); first = s1; }
                 if (last.Length > 0) { string n2; string s2 = Core.SafePath(last, out n2); if (n2.Length > 0) Log(n2); if (s2 != last) tempRefs.Add(s2); last = s2; }
 
+                // 局部重绘：底图/蒙版也要转 ASCII（tela 按 ANSI 读路径，中文会炸）
+                if (job.Mode == "inpaint")
+                {
+                    string n1;
+                    string safeCanvas = Core.SafePath(job.CanvasPath, out n1);
+                    if (n1.Length > 0) Log(n1);
+                    if (safeCanvas != job.CanvasPath) tempRefs.Add(safeCanvas);
+                    job.Options.RemoveAll(delegate(string s) { return s.StartsWith("canvas="); });
+                    job.Options.Insert(0, "canvas=" + safeCanvas);
+
+                    if (!string.IsNullOrEmpty(job.MaskSpec))
+                    {
+                        string suffix;
+                        string mp = Core.SplitMaskSpec(job.MaskSpec, out suffix);
+                        string n2;
+                        string safeMask = Core.SafePath(mp, out n2);
+                        if (n2.Length > 0) Log(n2);
+                        if (safeMask != mp) tempRefs.Add(safeMask);
+                        job.Options.RemoveAll(delegate(string s) { return s.StartsWith("mask="); });
+                        job.Options.Add("mask=" + safeMask + suffix);
+                    }
+                }
+
                 Dictionary<string, object> body = new Dictionary<string, object>();
                 body["prompt"] = job.Prompt;
                 body["size"] = job.Width + "x" + job.Height;
@@ -1533,7 +2184,7 @@ namespace TelaStudio
                     body["frames"] = job.Frames;
                     body["steps"] = job.Steps;
                 }
-                else if (job.Mode == "image")
+                else if (job.Mode == "image" || job.Mode == "inpaint")
                 {
                     if (refs.Count > 0) body["refs"] = refs.ToArray();
                     body["frames"] = 1;
@@ -1551,17 +2202,19 @@ namespace TelaStudio
                 // 显存预算：以前这个框填了没发出去，现在真发（auto 就不发，让 tela 自己算）
                 if (!string.IsNullOrEmpty(job.VramBudget) && job.VramBudget != "auto") body["vram_budget"] = job.VramBudget;
                 if (job.RefCache.Length > 0) body["ref_cache"] = job.RefCache;
-                if (chkWide.Checked && job.Mode != "image")
+                if (chkWide.Checked && (job.Mode == "ref2va" || job.Mode == "fl2va" || job.Mode == "viggle"))
                 {
                     body["window_frames"] = (int)numWinFrames.Value;
                     body["window_overlap"] = (int)numWinOverlap.Value;
                     body["window_blend"] = cboWinBlend.SelectedItem == null ? "auto" : cboWinBlend.SelectedItem.ToString();
                 }
                 if (job.Seed >= 0) body["seed"] = job.Seed;
+                // 引擎级参数（局部重绘的 canvas/mask/denoise/facefix、RefMod）
+                if (job.Options.Count > 0) body["options"] = job.Options.ToArray();
 
                 string json = Core.ToJson(body);
                 if (cancelRequested) { Finish(false, "已取消（未提交）"); return; }
-                if (job.Mode != "image")
+                if (job.Mode == "ref2va" || job.Mode == "fl2va" || job.Mode == "viggle")
                 {
                     int wantFrames = (int)Math.Round((double)numSec.Value * 24);
                     if (wantFrames != job.Frames)
@@ -1642,7 +2295,7 @@ namespace TelaStudio
         Dictionary<string, object> ExecV1(RenderJob job, string json, string outPath)
         {
             string baseUrl = "http://127.0.0.1:" + serve.Port;
-            if (job.Mode == "image") return ExecV1Image(job, json, outPath, baseUrl);
+            if (job.Mode == "image" || job.Mode == "inpaint") return ExecV1Image(job, json, outPath, baseUrl);
 
             Dictionary<string, object> body = Core.ParseJson(json);
             body.Remove("out");
@@ -1717,7 +2370,7 @@ namespace TelaStudio
             body["output_format"] = "png";
             if (!edit) body.Remove("refs");
 
-            SetStatus("已提交（" + (edit ? "图像编辑" : "文生图") + "），等 tela 出图…");
+            SetStatus("已提交（" + (edit ? "图像编辑" : (job.Mode == "inpaint" ? "局部重绘" : "文生图")) + "），等 tela 出图…");
             string resp = Core.HttpPostJson(baseUrl + (edit ? "/v1/images/edits" : "/v1/images/generations"),
                 Core.ToJson(body), 1800);
             Dictionary<string, object> r = Core.ParseJson(resp);
@@ -1756,6 +2409,281 @@ namespace TelaStudio
                 bar.Value = pct;
             }
             catch { }
+        }
+
+        // ---------------- 分镜：逐镜渲染 + 拼接 ----------------
+
+        void RunStoryboard(RenderJob job)
+        {
+            string ffmpeg = EnvFixer.FindFfmpeg();
+            if (ffmpeg.Length == 0)
+            {
+                Finish(false, "分镜要用 ffmpeg 拼片子：先「环境检测」→「一键安装缺失项」把 ffmpeg 装上");
+                return;
+            }
+
+            int n = job.Shots.Count;
+            List<string> parts = new List<string>();
+            List<string> tempFiles = new List<string>();
+            DateTime t0 = DateTime.Now;
+            try
+            {
+                Log("分镜：" + n + " 个镜头，合计 " + Core.FramesToSeconds(job.Frames).ToString("0.0") + " 秒　"
+                    + job.Width + "×" + job.Height + " / " + job.Steps + " 步 / " + job.Sampler);
+                string prevPart = "";
+                for (int i = 0; i < n; i++)
+                {
+                    if (cancelRequested) { Finish(false, "已取消（分镜中断，已生成的片段留在 data\\parts）"); return; }
+                    Shot s = job.Shots[i];
+                    Log("—— 镜头 " + (i + 1) + "/" + n + "：" + s.Prompt);
+
+                    Dictionary<string, object> body = new Dictionary<string, object>();
+                    body["prompt"] = s.Prompt;
+                    body["size"] = job.Width + "x" + job.Height;
+                    body["frames"] = s.Frames;
+                    body["steps"] = job.Steps;
+                    body["sampler"] = job.Sampler;
+                    body["cfg"] = job.Cfg;
+                    body["crf"] = job.Crf;
+                    if (!string.IsNullOrEmpty(job.VramBudget) && job.VramBudget != "auto") body["vram_budget"] = job.VramBudget;
+                    if (job.RefCache.Length > 0) body["ref_cache"] = job.RefCache;
+                    if (job.Seed >= 0) body["seed"] = job.Seed + i;   // 每镜错开种子
+
+                    // 参考图（每镜自己的）
+                    List<string> refs = new List<string>();
+                    foreach (string r in s.Refs)
+                    {
+                        string note;
+                        string safe = Core.SafePath(r, out note);
+                        if (note.Length > 0) Log(note);
+                        if (safe != r) tempFiles.Add(safe);
+                        refs.Add(safe);
+                    }
+                    if (refs.Count > 0) body["refs"] = refs.ToArray();
+
+                    // 首帧：自己指定的，或者接上一镜的最后一帧
+                    string firstFrame = s.FirstFrame;
+                    if (firstFrame.Length == 0 && s.Chain && i > 0 && prevPart.Length > 0)
+                    {
+                        string chainPng = Path.Combine(AppInfo.PartsDir, "chain_" + (i + 1) + "_" + DateTime.Now.ToString("HHmmss") + ".png");
+                        if (Core.LastFrame(ffmpeg, prevPart, chainPng))
+                        {
+                            firstFrame = chainPng;
+                            tempFiles.Add(chainPng);
+                            Log("接上一镜：已抽出上一镜最后一帧当首帧");
+                        }
+                        else Log("注意：抽上一镜最后一帧失败，这一镜按无首帧生成");
+                    }
+                    if (firstFrame.Length > 0)
+                    {
+                        string note;
+                        string safe = Core.SafePath(firstFrame, out note);
+                        if (note.Length > 0) Log(note);
+                        if (safe != firstFrame && !tempFiles.Contains(safe)) tempFiles.Add(safe);
+                        body["first_frame"] = safe;
+                    }
+
+                    // RefMod
+                    if (!string.IsNullOrEmpty(s.RefMod))
+                        body["options"] = new string[] { "refmod=" + s.RefMod + ":" + s.RefModStrength.ToString("0.00") };
+
+                    string part = Path.Combine(AppInfo.PartsDir,
+                        "shot" + (i + 1).ToString("00") + "_" + t0.ToString("HHmmss") + ".mp4");
+                    RenderVideoShot(body, part, i, n);
+                    parts.Add(part);
+                    prevPart = part;
+                    Log("镜头 " + (i + 1) + " 完成：" + (new FileInfo(part).Length / 1024) + " KB");
+                }
+
+                if (parts.Count == 0) { Finish(false, "没有生成任何片段"); return; }
+                SetStatus("拼接 " + parts.Count + " 段…");
+                string outPath = Core.UniquePath(job.OutputPath);
+                string clog;
+                if (!Core.ConcatMp4(ffmpeg, parts, outPath, out clog))
+                {
+                    Log("拼接失败：" + (clog.Length > 800 ? clog.Substring(0, 800) : clog));
+                    Finish(false, "拼接失败（片段还在 data\\parts）");
+                    return;
+                }
+                double sec = (DateTime.Now - t0).TotalSeconds;
+                Log("拼接完成：" + outPath + "（" + (new FileInfo(outPath).Length / 1024) + " KB）");
+                Log("分镜总耗时 " + sec.ToString("0.0") + " 秒");
+                try { Process.Start("explorer.exe", "/select,\"" + outPath + "\""); } catch { }
+                Finish(true, "完成 → " + outPath);
+            }
+            catch (OperationCanceledException) { Finish(false, "已取消"); }
+            catch (Exception ex)
+            {
+                string tail = serve.TailLog(10);
+                if (tail.Length > 0) Log("—— tela 日志尾部 ——" + Environment.NewLine + tail);
+                Finish(false, "分镜失败：" + ex.Message);
+            }
+            finally
+            {
+                foreach (string t in tempFiles) { try { if (File.Exists(t)) File.Delete(t); } catch { } }
+            }
+        }
+
+        /// <summary>提交一个视频任务并轮询到完成，把 mp4 存到 outPath。进度按整部片算。</summary>
+        void RenderVideoShot(Dictionary<string, object> body, string outPath, int index, int total)
+        {
+            string baseUrl = "http://127.0.0.1:" + serve.Port;
+            string json = Core.ToJson(body);
+            if (serve.SupportsV1)
+            {
+                Dictionary<string, object> started = Core.ParseJson(Core.HttpPostJson(baseUrl + "/v1/videos", json, 120));
+                if (started == null) throw new Exception("tela 返回无法解析（镜头 " + (index + 1) + "）");
+                string id = Core.GetStr(started, "id");
+                if (id.Length == 0) throw new Exception("tela 没给任务 id（镜头 " + (index + 1) + "）");
+
+                DateTime t0 = DateTime.Now;
+                int lastPct = -1;
+                while (true)
+                {
+                    if (cancelRequested)
+                    {
+                        try { Core.HttpDelete(baseUrl + "/v1/videos/" + id, 10); } catch { }
+                        try { serve.Stop(); } catch { }
+                        throw new OperationCanceledException();
+                    }
+                    Thread.Sleep(600);
+                    Dictionary<string, object> st;
+                    try { st = Core.ParseJson(Core.HttpGet(baseUrl + "/v1/videos/" + id, 20)); }
+                    catch { continue; }
+                    if (st == null) continue;
+                    string status = Core.GetStr(st, "status");
+                    int pct = (int)Core.GetLong(st, "progress");
+                    string err = Core.GetStr(st, "error");
+                    int overall = (index * 100 + pct) / Math.Max(1, total);
+                    if (pct != lastPct) { lastPct = pct; SetBar(overall); }
+                    SetStatusQuiet("镜头 " + (index + 1) + "/" + total + "　" + pct + "%　整部 "
+                        + overall + "%　已用 " + ((int)(DateTime.Now - t0).TotalSeconds) + " 秒");
+                    if (status == "completed") break;
+                    if (status == "failed" || err.Length > 0) throw new Exception("镜头 " + (index + 1) + " 失败：" + err);
+                    if ((DateTime.Now - t0).TotalSeconds > 1800) throw new Exception("镜头 " + (index + 1) + " 超过 30 分钟没跑完");
+                }
+                byte[] data = Core.HttpGetBytes(baseUrl + "/v1/videos/" + id + "/content", 300);
+                if (data == null || data.Length < 1024) throw new Exception("镜头 " + (index + 1) + " 拿到的视频不对");
+                Directory.CreateDirectory(Path.GetDirectoryName(outPath));
+                File.WriteAllBytes(outPath, data);
+                try { Core.HttpDelete(baseUrl + "/v1/videos/" + id, 15); } catch { }
+            }
+            else
+            {
+                // 老内核：走 /render，tela 自己写文件
+                Dictionary<string, object> b = new Dictionary<string, object>(body);
+                b["out"] = outPath;
+                string resp = Core.HttpPostJson(baseUrl + "/render", Core.ToJson(b), 1800);
+                Dictionary<string, object> r = Core.ParseJson(resp);
+                if (r == null) throw new Exception("tela 返回无法解析（镜头 " + (index + 1) + "）");
+                string op = Core.GetStr(r, "out", outPath);
+                if (op != outPath && File.Exists(op)) File.Copy(op, outPath, true);
+            }
+            SetBar((index + 1) * 100 / Math.Max(1, total));
+        }
+
+        void OpenRefModDialog()
+        {
+            using (RefModDialog d = new RefModDialog(txtTela.Text.Trim(), txtModels.Text.Trim()))
+            {
+                d.ShowDialog(this);
+                if (d.BuiltName.Length > 0)
+                {
+                    RefreshRefModLists();
+                    SelectComboItem(cboRefMod, d.BuiltName);
+                    Log("已选上 RefMod：" + d.BuiltName);
+                }
+            }
+        }
+
+        /// <summary>把 模型目录\refmods\*.safetensors 填进两个下拉框。</summary>
+        void RefreshRefModLists()
+        {
+            string[] names = new string[0];
+            try
+            {
+                string dir = Path.Combine(txtModels.Text.Trim(), "refmods");
+                if (Directory.Exists(dir))
+                {
+                    string[] fs = Directory.GetFiles(dir, "*.safetensors");
+                    names = new string[fs.Length];
+                    for (int i = 0; i < fs.Length; i++) names[i] = Path.GetFileNameWithoutExtension(fs[i]);
+                    Array.Sort(names);
+                }
+            }
+            catch { }
+
+            if (cboRefMod != null)
+            {
+                string keep = ComboValue(cboRefMod);
+                cboRefMod.Items.Clear();
+                cboRefMod.Items.Add("（不用 RefMod）");
+                foreach (string n in names) cboRefMod.Items.Add(n);
+                cboRefMod.SelectedIndex = 0;
+                SelectComboItem(cboRefMod, keep);
+            }
+            if (cboShotRefMod != null)
+            {
+                string keep2 = ComboValue(cboShotRefMod);
+                cboShotRefMod.Items.Clear();
+                cboShotRefMod.Items.Add("（不用 RefMod）");
+                foreach (string n in names) cboShotRefMod.Items.Add(n);
+                cboShotRefMod.SelectedIndex = 0;
+                SelectComboItem(cboShotRefMod, keep2);
+            }
+        }
+
+        /// <summary>从 storyboard.json 读镜头（格式和 tela 的 --shots 一致）。</summary>
+        void LoadShotsFromFile(string path)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(path) || !File.Exists(path))
+                {
+                    Log("分镜文件不存在：" + path);
+                    return;
+                }
+                string txt = File.ReadAllText(path, Encoding.UTF8).Trim();
+                object parsed = Core.ParseJsonArray(txt);
+                object[] arr = parsed as object[];
+                if (arr == null)
+                {
+                    // 也可能包了一层 {"shots":[...]}
+                    Dictionary<string, object> o = Core.ParseJson(txt);
+                    if (o != null && o.ContainsKey("shots")) arr = o["shots"] as object[];
+                }
+                if (arr == null || arr.Length == 0) { Log("分镜文件里没有镜头数组"); return; }
+
+                shots.Clear();
+                foreach (object item in arr)
+                {
+                    Dictionary<string, object> o = item as Dictionary<string, object>;
+                    if (o == null) continue;
+                    Shot s = new Shot();
+                    s.Prompt = Core.GetStr(o, "prompt");
+                    int fr = (int)Core.GetLong(o, "frames");
+                    if (fr <= 0)
+                    {
+                        double sec = 0;
+                        if (o.ContainsKey("seconds")) double.TryParse(Core.GetStr(o, "seconds"), out sec);
+                        fr = Core.SnapFrames((int)Math.Round((sec > 0 ? sec : 2.0) * 24));
+                    }
+                    s.Frames = Core.SnapFrames(fr);
+                    s.FirstFrame = Core.GetStr(o, "first_frame");
+                    s.RefMod = Core.GetStr(o, "refmod");
+                    s.Chain = !o.ContainsKey("chain") || Core.GetStr(o, "chain") != "False";
+                    if (o.ContainsKey("ref"))
+                    {
+                        object[] rs = o["ref"] as object[];
+                        if (rs != null) foreach (object r in rs) s.Refs.Add(Convert.ToString(r));
+                        else s.Refs.Add(Core.GetStr(o, "ref"));
+                    }
+                    shots.Add(s);
+                }
+                RefreshShotList();
+                Log("已载入分镜：" + shots.Count + " 个镜头（" + path + "）");
+            }
+            catch (Exception ex) { Log("读分镜文件失败：" + ex.Message); }
         }
 
         void Finish(bool ok, string msg)
