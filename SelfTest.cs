@@ -61,11 +61,35 @@ namespace TelaStudio
             int f73 = (int)Math.Round(3.0417 * 24);
             Check(f73 == 73, "3.04 秒 → 73 帧");
 
+            // Viggle：输出帧数不能超过源视频帧数（tela: remake guide has N frames, M needed）
+            Check(Core.SnapFramesAtMost(73) == 73, "源 73 帧 → 最多 73 帧");
+            Check(Core.SnapFramesAtMost(80) == 73, "源 80 帧 → 最多 73 帧");
+            Check(Core.SnapFramesAtMost(20) == 0, "源不足 22 帧 → 不能跑");
+            Check(Core.FitViggleFrames(124, 73) == 73, "要 124 帧、源 73 → 改成 73");
+            Check(Core.FitViggleFrames(56, 73) == 56, "要 56 帧、源 73 → 不动");
+            Check(Core.FitViggleFrames(124, 0) == 124, "读不到源帧数 → 不动");
+
             // LoRA 分支后缀
             string lora = "pika_h3_flex_ref2va_v1_bf16.safetensors";
             string spec = lora + ":1.0:branch";
             Check(spec.EndsWith(":branch"), "INT4 用 :branch");
             Check(!spec.Contains(":fold"), "不出现 :fold");
+
+            // 多 LoRA（最多 5 个）：spec 拼接、空槽、签名（serve 重启比较用）
+            Check(Core.LoraSpec(lora, 1.0) == lora + ":1.0:branch", "LoRA spec 强度 1.0");
+            Check(Core.LoraSpec(lora, 0.75) == lora + ":0.75:branch", "LoRA spec 强度 0.75");
+            Check(Core.LoraSpec("", 1.0) == "", "空文件名不出 spec");
+            Check(Core.LoraSpec(lora, 0) == "", "强度 0 = 不挂");
+            List<LoraPick> picks = new List<LoraPick>();
+            picks.Add(new LoraPick(lora, 1.0));
+            picks.Add(new LoraPick("", 1.0));
+            picks.Add(new LoraPick("style.safetensors", 0.7));
+            Check(Core.ActiveLoras(picks).Count == 2, "多 LoRA 去掉空槽");
+            Check(Core.LoraSignature(picks) == lora + ":1.0:branch|style.safetensors:0.7:branch",
+                "多 LoRA 签名顺序正确");
+            Check(Core.LoraSignature(new List<LoraPick>()) == "", "没有 LoRA 时签名是空串");
+            Check(Core.LoraSignature(new List<LoraPick> { new LoraPick(lora, 1.0) }) != Core.LoraSignature(picks),
+                "改了一个 LoRA 签名就会变（会重启 serve）");
 
             // 资源读取
             Check(Core.TotalPhysMB() > 0, "能读物理内存总量");
