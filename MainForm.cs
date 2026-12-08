@@ -45,6 +45,9 @@ namespace TelaStudio
         RadioButton rbVigSwap, rbVigEdit;
         TextBox txtVigSrc, txtVigPins, txtPromptVig;
         ListBox lstVigRefs;
+        Label lblVigSrcInfo;                 // 源视频：帧数/时长（Viggle 输出不能比它长）
+        int vigSrcFrames;                    // 0 = 还没读出来
+        string lastVigProbe = "";
         Button btnVigSrc, btnVigRefAdd, btnVigRefClear;
         TextBox txtPromptRef, txtPromptFL, txtPromptImg;
         ListBox lstRefs, lstRefVideos, lstRefAudios;
@@ -60,6 +63,9 @@ namespace TelaStudio
         NumericUpDown numCfg, numCrf;
         ComboBox cboLora, cboCkpt, cboSampler, cboQuality, cboRefCache, cboAspect;
         NumericUpDown numMP, numKeyUntil, numRamLimit;
+        // 多 LoRA：主下拉是第 1 个（强度 1.0），这里存第 2~5 个
+        Button btnMoreLoras;
+        List<LoraPick> extraLoras = new List<LoraPick>();
         Label lblFps, lblLoraHint, lblSec, lblSize, lblAspect, lblMP, lblDenoiseHint;
         CheckBox chkAspectRef, chkAspectFL, chkWide;
         NumericUpDown numWinFrames, numWinOverlap;
@@ -599,9 +605,15 @@ namespace TelaStudio
                 OpenFileDialog d = new OpenFileDialog();
                 d.Filter = "视频|*.mp4;*.webm;*.mov;*.mkv";
                 d.Title = "选择源视频";
-                if (d.ShowDialog(this) == DialogResult.OK) txtVigSrc.Text = d.FileName;
+                if (d.ShowDialog(this) == DialogResult.OK) { txtVigSrc.Text = d.FileName; RefreshVigSrcInfo(true); }
             };
             tabViggle.Controls.Add(btnVigSrc);
+
+            lblVigSrcInfo = new Label();
+            lblVigSrcInfo.SetBounds(808, 58, 180, 20);
+            lblVigSrcInfo.ForeColor = Color.Gray;
+            tabViggle.Controls.Add(lblVigSrcInfo);
+            txtVigSrc.TextChanged += delegate { RefreshVigSrcInfo(true); };
 
             Label v3 = new Label();
             v3.Text = "参考图（1~2 张：人物 / 造型）";
@@ -1217,6 +1229,53 @@ namespace TelaStudio
             }
         }
 
+        /// <summary>
+        /// 读源视频帧数：Viggle 重制的输出帧数不能超过源视频（tela 会报
+        /// 「remake guide has 73 frames, 124 needed」）。
+        /// autoFit = true 时顺手把「时长」压到源视频长度以内。
+        /// </summary>
+        void RefreshVigSrcInfo(bool autoFit)
+        {
+            if (lblVigSrcInfo == null) return;
+            string v = txtVigSrc.Text.Trim();
+            if (v.Length == 0)
+            {
+                vigSrcFrames = 0; lastVigProbe = "";
+                lblVigSrcInfo.Text = "";
+                return;
+            }
+            if (!autoFit && v == lastVigProbe) return;
+            lastVigProbe = v;
+            if (!File.Exists(v))
+            {
+                vigSrcFrames = 0;
+                lblVigSrcInfo.Text = "文件不存在";
+                lblVigSrcInfo.ForeColor = Color.Firebrick;
+                return;
+            }
+            double sec;
+            int n = EnvFixer.VideoFrameCount(v, out sec);
+            vigSrcFrames = n;
+            if (n <= 0)
+            {
+                lblVigSrcInfo.Text = "读不出帧数";
+                lblVigSrcInfo.ForeColor = Color.Gray;
+                return;
+            }
+            lblVigSrcInfo.Text = n + " 帧 · " + sec.ToString("0.00") + " 秒";
+            lblVigSrcInfo.ForeColor = Color.FromArgb(20, 110, 60);
+            if (autoFit && numSec != null)
+            {
+                int fit = Core.SnapFramesAtMost(n);
+                if (fit > 0 && (int)Math.Round((double)numSec.Value * 24) > fit)
+                {
+                    numSec.Value = (decimal)Core.FramesToSeconds(fit);
+                    Log("时长按源视频改成 " + fit + " 帧（" + Core.FramesToSeconds(fit).ToString("0.00")
+                        + " 秒）：源视频只有 " + n + " 帧");
+                }
+            }
+        }
+
         // ---------------- 参数 ----------------
 
         void BuildParams()
@@ -1302,6 +1361,12 @@ namespace TelaStudio
             cboLora.DropDownStyle = ComboBoxStyle.DropDownList;
             cboLora.SelectedIndexChanged += delegate { RefreshLoraHint(); };
             p.Controls.Add(cboLora);
+
+            btnMoreLoras = new Button();
+            btnMoreLoras.Text = "多 LoRA…";
+            btnMoreLoras.SetBounds(866, y - 4, 110, 26);
+            btnMoreLoras.Click += delegate { EditMoreLoras(); };
+            p.Controls.Add(btnMoreLoras);
 
             MkLabel(p, "模型目录", 10, y + 34);
             txtModels = new TextBox();
@@ -1425,7 +1490,7 @@ namespace TelaStudio
             p.Controls.Add(wh);
 
             AddStretch(p, StretchMode.W);
-            AddStretch(cboLora, StretchMode.W);
+            AddStretch(btnMoreLoras, StretchMode.MoveX);
             AddStretch(txtModels, StretchMode.W);
             AddStretch(btnPickModels, StretchMode.MoveX);
             AddStretch(lblLoraHint, StretchMode.MoveX);
@@ -1580,28 +1645,45 @@ namespace TelaStudio
             lblFps.ForeColor = frames != want ? Color.FromArgb(190, 120, 0) : Color.Gray;
         }
 
+        /// <summary>多 LoRA：编辑第 2~5 个槽（第 1 个还是主界面的下拉）。</summary>
+        void EditMoreLoras()
+        {
+            List<string> files = new List<string>();
+            for (int i = 1; i < cboLora.Items.Count; i++) files.Add(cboLora.Items[i].ToString());
+            string first = cboLora.SelectedIndex > 0 ? cboLora.SelectedItem.ToString() : "";
+            using (LoraDialog d = new LoraDialog(files, extraLoras, first))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                extraLoras = d.Result;
+            }
+            RefreshLoraHint();
+        }
+
         void RefreshLoraHint()
         {
             if (lblLoraHint == null) return;
             string s = cboLora.SelectedIndex <= 0 ? "" : cboLora.SelectedItem.ToString();
+            string extra = extraLoras.Count == 0 ? "" : " · 另挂 " + extraLoras.Count + " 个";
             if (s.Length == 0)
             {
-                lblLoraHint.Text = "";
-                lblLoraHint.ForeColor = Color.Gray;
+                lblLoraHint.Text = extra.Length == 0 ? "" : "多 LoRA：另挂 " + extraLoras.Count + " 个";
+                lblLoraHint.ForeColor = extra.Length == 0 ? Color.Gray : Color.FromArgb(0, 110, 180);
                 return;
             }
             if (Core.IsDwdAdapter(s))
             {
                 int steps = Core.DwdSteps(s);
-                lblLoraHint.Text = "DWD 适配器：走 --dwd-adapter，采样器 piflow / " + steps + " 步（已自动改好）";
+                lblLoraHint.Text = extraLoras.Count > 0
+                    ? "DWD 适配器不能和别的 LoRA 混用（已在多 LoRA 里选的会报错）"
+                    : "DWD 适配器：走 --dwd-adapter，采样器 piflow / " + steps + " 步（已自动改好）";
                 lblLoraHint.ForeColor = Color.FromArgb(190, 120, 0);
                 // 界面上的采样器/步数也跟着改，别让人看到「5 步」却按 2 步跑
                 if (cboSampler != null) cboSampler.SelectedIndex = 2;   // piflow
                 if (numSteps != null) numSteps.Value = steps;
                 return;
             }
-            lblLoraHint.Text = ":branch 挂载（自动）";
-            lblLoraHint.ForeColor = Color.Gray;
+            lblLoraHint.Text = ":branch 挂载（自动）" + extra;
+            lblLoraHint.ForeColor = extra.Length == 0 ? Color.Gray : Color.FromArgb(0, 110, 180);
         }
 
         // ---------------- 日志 ----------------
@@ -2039,13 +2121,25 @@ namespace TelaStudio
             SyncMode();
         }
 
+        /// <summary>给 --vig-src 用：设好源视频（会读帧数、必要时压时长）。</summary>
+        public void SetVigSrc(string path)
+        {
+            if (txtVigSrc == null) return;
+            txtVigSrc.Text = path;
+            RefreshVigSrcInfo(true);
+        }
+
+        /// <summary>给验证用：当前读到的源视频帧数（0 = 没读到）。</summary>
+        public int VigSrcFrames { get { return vigSrcFrames; } }
+
         /// <summary>给 --print-preset 用：把当前这几项参数打成一行，方便回归验证。</summary>
         public string DiagPreset()
         {
-            return string.Format("mode={0} quality={1} sampler={2} steps={3} cfg={4} crf={5} denoise={6} diff={7}",
+            return string.Format("mode={0} quality={1} sampler={2} steps={3} cfg={4} crf={5} denoise={6} diff={7} sec={8}",
                 CurrentMode(), cboQuality.SelectedIndex, cboSampler.SelectedIndex, (int)numSteps.Value,
                 numCfg.Value.ToString("0.0"), (int)numCrf.Value,
-                numDenoise.Value.ToString("0.00"), chkDiffDiff.Checked);
+                numDenoise.Value.ToString("0.00"), chkDiffDiff.Checked,
+                ((double)numSec.Value).ToString("0.00"));
         }
 
         /// <summary>给 --auto-run 用：直接设程序路径。</summary>
@@ -2137,9 +2231,37 @@ namespace TelaStudio
                 if (AutoCrf > 0) numCrf.Value = AutoCrf;
                 if (AutoLora.Length > 0)
                 {
-                    for (int i = 0; i < cboLora.Items.Count; i++)
-                        if (cboLora.Items[i].ToString().IndexOf(AutoLora, StringComparison.OrdinalIgnoreCase) >= 0)
-                        { cboLora.SelectedIndex = i; break; }
+                    // 支持多 LoRA：--lora "a.safetensors:1.0;b.safetensors:0.7"
+                    string[] parts = AutoLora.Split(';');
+                    extraLoras.Clear();
+                    bool firstDone = false;
+                    foreach (string raw in parts)
+                    {
+                        string item = (raw ?? "").Trim();
+                        if (item.Length == 0) continue;
+                        double strength = 1.0;
+                        int colon = item.LastIndexOf(':');
+                        if (colon > 0 && colon < item.Length - 1)
+                        {
+                            double parsed;
+                            if (double.TryParse(item.Substring(colon + 1), System.Globalization.NumberStyles.Float,
+                                                System.Globalization.CultureInfo.InvariantCulture, out parsed))
+                            {
+                                strength = parsed;
+                                item = item.Substring(0, colon);
+                            }
+                        }
+                        if (!firstDone)
+                        {
+                            firstDone = true;
+                            for (int i = 0; i < cboLora.Items.Count; i++)
+                                if (cboLora.Items[i].ToString().IndexOf(item, StringComparison.OrdinalIgnoreCase) >= 0)
+                                { cboLora.SelectedIndex = i; break; }
+                            continue;
+                        }
+                        extraLoras.Add(new LoraPick(item, strength));
+                    }
+                    RefreshLoraHint();
                 }
                 if (AutoRefMod.Length > 0)
                 {
@@ -2427,6 +2549,30 @@ namespace TelaStudio
                 j.Frames = total;
             }
             else j.Frames = Core.SnapFrames((int)Math.Round((double)numSec.Value * 24));
+
+            // Viggle 重制：输出帧数不能超过源视频帧数（tela: remake guide has N frames, M needed）
+            if (j.Mode == "viggle")
+            {
+                if (vigSrcFrames <= 0)
+                {
+                    double vs;
+                    vigSrcFrames = EnvFixer.VideoFrameCount(j.VigSrc, out vs);
+                }
+                int want = j.Frames;
+                int fitFrames = Core.FitViggleFrames(want, vigSrcFrames);
+                if (vigSrcFrames > 0 && fitFrames <= 0)
+                {
+                    MessageBox.Show(this, "源视频只有 " + vigSrcFrames + " 帧，太短了（tela 最少 22 帧）；换一段长一点的视频", "提示");
+                    return null;
+                }
+                if (fitFrames > 0 && fitFrames != want)
+                {
+                    Log("源视频只有 " + vigSrcFrames + " 帧 → 时长自动改成 " + fitFrames + " 帧（"
+                        + Core.FramesToSeconds(fitFrames).ToString("0.00") + " 秒）");
+                    j.Frames = fitFrames;
+                    numSec.Value = (decimal)Core.FramesToSeconds(fitFrames);
+                }
+            }
             j.Steps = (int)numSteps.Value;
             j.Sampler = SamplerName();
             j.Cfg = (double)numCfg.Value;
@@ -2460,16 +2606,20 @@ namespace TelaStudio
             j.OutputPath = AutoOut.Length > 0
                 ? Core.UniquePath(AutoOut)
                 : Core.UniquePath(Core.MakeDefaultOutput(j.Mode, ext));
-            if (cboLora.SelectedIndex > 0)
+            j.Loras.Clear();
+            if (cboLora.SelectedIndex > 0) j.Loras.Add(new LoraPick(cboLora.SelectedItem.ToString(), 1.0));
+            foreach (LoraPick p in extraLoras)
+                if (p != null && !p.IsEmpty && p.Strength > 0) j.Loras.Add(p);
+            List<LoraPick> activeLoras = Core.ActiveLoras(j.Loras);
+            if (activeLoras.Count > 0) j.Lora = activeLoras[0].Name;
+            // pi-H3 DWD 适配器：自带权重覆盖，必须用 --dwd-adapter，采样器/步数跟着走
+            foreach (LoraPick p in activeLoras)
             {
-                j.Lora = cboLora.SelectedItem.ToString();
-                // pi-H3 DWD 适配器：自带权重覆盖，必须用 --dwd-adapter，采样器/步数跟着走
-                if (Core.IsDwdAdapter(j.Lora))
-                {
-                    j.Sampler = "piflow";
-                    j.Steps = Core.DwdSteps(j.Lora);
-                    Log("选了 DWD 适配器 " + j.Lora + "：采样器自动用 piflow，" + j.Steps + " 步");
-                }
+                if (!Core.IsDwdAdapter(p.Name)) continue;
+                j.Sampler = "piflow";
+                j.Steps = Core.DwdSteps(p.Name);
+                Log("选了 DWD 适配器 " + p.Name + "：采样器自动用 piflow，" + j.Steps + " 步");
+                break;
             }
             return j;
         }
@@ -2479,14 +2629,22 @@ namespace TelaStudio
             List<string> tempRefs = new List<string>();
             try
             {
-                // pi-H3 的 DWD 适配器不是 LoRA：走 --dwd-adapter，不能拼 :branch
-                string lora = "", dwd = "";
-                if (job.Lora.Length > 0)
+                // pi-H3 的 DWD 适配器不是 LoRA：走 --dwd-adapter，不能拼 :branch；也不能和别的 LoRA 混用
+                List<LoraPick> activeLoras = Core.ActiveLoras(job.Loras);
+                List<string> loraSpecs = new List<string>();
+                string dwd = "";
+                foreach (LoraPick pick in activeLoras)
                 {
-                    if (Core.IsDwdAdapter(job.Lora))
+                    if (Core.IsDwdAdapter(pick.Name))
                     {
-                        dwd = Path.Combine(modelsDir, "loras", job.Lora);
-                        Log("DWD 适配器：" + job.Lora + "（走 --dwd-adapter，不是 LoRA）");
+                        if (activeLoras.Count > 1)
+                        {
+                            Finish(false, "DWD 适配器（" + pick.Name + "）不能和别的 LoRA 一起挂："
+                                + "它自带整套权重覆盖，只能单独用。把多 LoRA 里的其他槽清空再跑。");
+                            return;
+                        }
+                        dwd = Path.Combine(modelsDir, "loras", pick.Name);
+                        Log("DWD 适配器：" + pick.Name + "（走 --dwd-adapter，不是 LoRA）");
                         // 实测：INT4 预量化基底上，tela 无论 :branch 还是 --dwd-adapter 都会拒
                         // （DWD 要 fold 进权重，INT4 已经量化死了）
                         if (checkpoint.IndexOf("int4", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -2499,12 +2657,22 @@ namespace TelaStudio
                                 + "或者把 LoRA 选回「（不挂 LoRA）」");
                             return;
                         }
+                        continue;
                     }
-                    else lora = job.Lora + ":1.0:branch";
+                    loraSpecs.Add(Core.LoraSpec(pick.Name, pick.Strength));
                 }
+                if (loraSpecs.Count > 0)
+                {
+                    List<string> shown = new List<string>();
+                    foreach (LoraPick pick in activeLoras)
+                        if (!Core.IsDwdAdapter(pick.Name))
+                            shown.Add(pick.Name + " ×" + pick.Strength.ToString("0.0#") + "（branch）");
+                    Log("LoRA 共 " + shown.Count + " 个：" + string.Join("、", shown.ToArray()));
+                }
+                string loraSignature = Core.LoraSignature(activeLoras);
                 // 模型 / LoRA / DWD 变了要重启 serve
                 if (!serve.IsRunning || serve.CurrentCheckpoint != checkpoint
-                    || serve.CurrentLora != lora || serve.CurrentDwd != dwd)
+                    || serve.CurrentLora != loraSignature || serve.CurrentDwd != dwd)
                 {
                     // 残留的 tela.exe 会白占显存，先提醒（不擅自杀，可能是你另一个任务）
                     try
@@ -2522,7 +2690,7 @@ namespace TelaStudio
                             + ((vt - vf) / 1024.0).ToString("0.0") + " GB；显存不富裕时删掉参考视频或缩短时长更稳。");
                     SetStatus("启动 tela serve（首次要加载 11 GB 权重，约 6~10 秒）…");
                     serve.RamLimitMb = job.RamLimitMb;
-                    serve.Start(exe, modelsDir, checkpoint, lora, dwd, AppInfo.DefaultPort, Log);
+                    serve.Start(exe, modelsDir, checkpoint, loraSpecs, dwd, AppInfo.DefaultPort, Log);
                     if (!serve.WaitReady(120, Log))
                     {
                         // 把 tela 自己的报错原文贴出来，别让用户只看到「没起来，看日志」
