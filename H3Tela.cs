@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.4.5";
+        public const string Version = "0.4.6";
         public const string Title = "大圣Ai · tela-Studio";
         public const string DefaultPort = "8765";
 
@@ -123,6 +123,17 @@ namespace TelaStudio
         }
     }
 
+    /// <summary>一个 LoRA 槽：文件名（不含目录）+ 强度。</summary>
+    public class LoraPick
+    {
+        public string Name = "";
+        public double Strength = 1.0;
+
+        public LoraPick() { }
+        public LoraPick(string name, double strength) { Name = name ?? ""; Strength = strength; }
+        public bool IsEmpty { get { return string.IsNullOrEmpty(Name); } }
+    }
+
     /// <summary>一条渲染请求。</summary>
     public class RenderJob
     {
@@ -138,7 +149,8 @@ namespace TelaStudio
         public int Frames = 49;
         public int Steps = 5;
         public int Seed = -1;
-        public string Lora = "";                // 文件名（不含目录）
+        public string Lora = "";                // 兼容旧字段：第 1 个 LoRA 的文件名
+        public List<LoraPick> Loras = new List<LoraPick>();  // 最多 5 个（含第 1 个）
         public string Sampler = "lcm";          // lcm | euler | piflow
         public double Cfg = 1.0;
         public int Crf = 16;
@@ -551,6 +563,32 @@ namespace TelaStudio
             return 4;
         }
 
+        /// <summary>一个 LoRA 的命令行写法：文件名:强度:branch（INT4 只能 branch）。</summary>
+        public static string LoraSpec(string name, double strength)
+        {
+            if (string.IsNullOrEmpty(name)) return "";
+            if (strength <= 0) return "";
+            return name + ":" + strength.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture) + ":branch";
+        }
+
+        /// <summary>去掉空槽后的 LoRA 列表（界面顺序）。</summary>
+        public static List<LoraPick> ActiveLoras(IList<LoraPick> picks)
+        {
+            List<LoraPick> list = new List<LoraPick>();
+            if (picks == null) return list;
+            foreach (LoraPick p in picks)
+                if (p != null && !p.IsEmpty && p.Strength > 0) list.Add(p);
+            return list;
+        }
+
+        /// <summary>拼好的一串 spec，用 | 连起来（serve 重启比较 / 日志用）。</summary>
+        public static string LoraSignature(IList<LoraPick> picks)
+        {
+            List<string> specs = new List<string>();
+            foreach (LoraPick p in ActiveLoras(picks)) specs.Add(LoraSpec(p.Name, p.Strength));
+            return string.Join("|", specs.ToArray());
+        }
+
         /// <summary>tela 的视频帧数只认 17k+5（22/39/56/73/124/209…）。给少了它会自己往上凑，
         /// 结果就是「填 1 秒实际出 1.63 秒」，所以这里先对齐，界面显示真实时长。
         /// </summary>
@@ -563,6 +601,27 @@ namespace TelaStudio
         }
 
         public static double FramesToSeconds(int frames) { return frames / 24.0; }
+
+        /// <summary>不超过 have 的最大 17k+5 帧（Viggle 重制的输出不能比源视频长）。不足 22 帧返回 0。</summary>
+        public static int SnapFramesAtMost(int have)
+        {
+            if (have < 22) return 0;
+            int k = (have - 5) / 17;
+            if (k < 1) return 0;
+            return 17 * k + 5;
+        }
+
+        /// <summary>
+        /// Viggle 重制实际要发的帧数：不能超过源视频帧数（tela 会报
+        /// remake guide has N frames, M needed）。srcFrames&lt;=0（没读到）就不动。
+        /// </summary>
+        public static int FitViggleFrames(int want, int srcFrames)
+        {
+            if (srcFrames <= 0) return want;
+            int fit = SnapFramesAtMost(srcFrames);
+            if (fit <= 0) return 0;          // 源视频太短，调用方要拦
+            return want > fit ? fit : want;
+        }
 
         // ---------------- 二进制 / DELETE ----------------
 
