@@ -1,5 +1,6 @@
 // ServeHost.cs - 管理 tela serve 常驻进程（权重常驻 + KV 缓存）
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Threading;
@@ -35,11 +36,17 @@ namespace TelaStudio
         /// <summary>启动 serve。checkpoint 是 models\diffusion_models 下的文件名。</summary>
         public void Start(string exePath, string modelsDir, string checkpoint, string lora, string port, Action<string> log)
         {
-            Start(exePath, modelsDir, checkpoint, lora, "", port, log);
+            Start(exePath, modelsDir, checkpoint, string.IsNullOrEmpty(lora) ? new List<string>() : new List<string> { lora }, "", port, log);
         }
 
         /// <summary>dwd 不为空时走 --dwd-adapter（pi-H3 适配器，不是 LoRA）。</summary>
         public void Start(string exePath, string modelsDir, string checkpoint, string lora, string dwd, string port, Action<string> log)
+        {
+            Start(exePath, modelsDir, checkpoint, string.IsNullOrEmpty(lora) ? new List<string>() : new List<string> { lora }, dwd, port, log);
+        }
+
+        /// <summary>多个 LoRA：每个 spec 都是「文件:强度:branch」，tela 的 --lora 可重复。</summary>
+        public void Start(string exePath, string modelsDir, string checkpoint, List<string> loraSpecs, string dwd, string port, Action<string> log)
         {
             Stop();
             Port = string.IsNullOrEmpty(port) ? AppInfo.DefaultPort : port;
@@ -47,9 +54,14 @@ namespace TelaStudio
             LogPath = Path.Combine(AppInfo.DataDir, "serve.log");
             try { if (File.Exists(LogPath)) File.Delete(LogPath); } catch { }
 
+            List<string> specs = new List<string>();
+            if (loraSpecs != null)
+                foreach (string spec in loraSpecs)
+                    if (!string.IsNullOrEmpty(spec)) specs.Add(spec);
+
             string args = "serve --models \"" + modelsDir + "\"";
             if (!string.IsNullOrEmpty(checkpoint)) args += " --checkpoint \"" + checkpoint + "\"";
-            if (!string.IsNullOrEmpty(lora)) args += " --lora " + lora;
+            foreach (string spec in specs) args += " --lora \"" + spec + "\"";
             if (!string.IsNullOrEmpty(dwd)) args += " --dwd-adapter \"" + dwd + "\"";
             args += " --listen 127.0.0.1:" + Port;
 
@@ -86,7 +98,7 @@ namespace TelaStudio
             proc.BeginErrorReadLine();
 
             CurrentCheckpoint = checkpoint;
-            CurrentLora = lora;
+            CurrentLora = string.Join("|", specs.ToArray());
             CurrentDwd = dwd;
             if (log != null) log("已启动 tela serve（端口 " + Port + "，checkpoint " + checkpoint + "）");
         }
