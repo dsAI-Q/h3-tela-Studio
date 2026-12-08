@@ -18,7 +18,7 @@ if not exist "%CSC%" (
   /resource:qr_comfy.png,qr_comfy.png ^
   /r:System.dll /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll ^
   /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Management.dll ^
-  H3Tela.cs ServeHost.cs MainForm.cs ModelDownloadForm.cs EnvCheck.cs EnvForm.cs MaskDialog.cs RefModDialog.cs SelfTest.cs Program.cs
+  H3Tela.cs ServeHost.cs MainForm.cs ModelDownloadForm.cs EnvCheck.cs EnvForm.cs MaskDialog.cs RefModDialog.cs SelfTest.cs LoraDialog.cs Program.cs
 
 if errorlevel 1 (
   echo BUILD FAILED
