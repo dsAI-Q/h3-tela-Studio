@@ -33,6 +33,24 @@ namespace TelaStudio
             get { try { return proc != null && !proc.HasExited; } catch { return false; } }
         }
 
+        /// <summary>拼 serve 的启动参数（抽出来是为了能被自检覆盖）。</summary>
+        public static string BuildArgs(string modelsDir, string checkpoint, List<string> loraSpecs,
+                                       string dwd, string port, bool allowLocalPaths)
+        {
+            string args = "serve --models \"" + modelsDir + "\"";
+            if (!string.IsNullOrEmpty(checkpoint)) args += " --checkpoint \"" + checkpoint + "\"";
+            if (loraSpecs != null)
+                foreach (string spec in loraSpecs)
+                    if (!string.IsNullOrEmpty(spec)) args += " --lora \"" + spec + "\"";
+            if (!string.IsNullOrEmpty(dwd)) args += " --dwd-adapter \"" + dwd + "\"";
+            args += " --listen 127.0.0.1:" + port;
+            // 0.5.5 起 HTTP 接口默认禁止本地路径：refs 传本地文件会被 400
+            // ({"code":"invalid_value","message":"local file paths are not allowed over HTTP for 'refs'"})。
+            // 这个开关是裸参数，带值反而会被当成未知参数。
+            if (allowLocalPaths) args += " --allow-local-paths";
+            return args;
+        }
+
         /// <summary>启动 serve。checkpoint 是 models\diffusion_models 下的文件名。</summary>
         public void Start(string exePath, string modelsDir, string checkpoint, string lora, string port, Action<string> log)
         {
@@ -59,11 +77,10 @@ namespace TelaStudio
                 foreach (string spec in loraSpecs)
                     if (!string.IsNullOrEmpty(spec)) specs.Add(spec);
 
-            string args = "serve --models \"" + modelsDir + "\"";
-            if (!string.IsNullOrEmpty(checkpoint)) args += " --checkpoint \"" + checkpoint + "\"";
-            foreach (string spec in specs) args += " --lora \"" + spec + "\"";
-            if (!string.IsNullOrEmpty(dwd)) args += " --dwd-adapter \"" + dwd + "\"";
-            args += " --listen 127.0.0.1:" + Port;
+            string args = BuildArgs(modelsDir, checkpoint, specs, dwd, Port,
+                                    Core.ServeAllowsLocalPaths(exePath));
+            if (log != null && Core.ServeAllowsLocalPaths(exePath))
+                log("已允许 tela 读取本地参考文件（0.5.x 默认禁止，不带这个开关会报 local file paths are not allowed）");
 
             ProcessStartInfo si = new ProcessStartInfo(exePath, args);
             si.UseShellExecute = false;
