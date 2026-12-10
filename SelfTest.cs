@@ -27,6 +27,38 @@ namespace TelaStudio
             Check(Core.HasNonAscii(@"E:\resource\测试\美女\a.png"), "中文路径判定为不安全");
             Check(Core.HasNonAscii("E:\\h3-tela\\ref.png") == false, "反斜杠不影响判定");
 
+            // serve 参数：0.5.5 起 HTTP 默认禁止本地路径，必须补裸参数 --allow-local-paths
+            string plain = ServeHost.BuildArgs(@"E:\m", "a.safetensors", new List<string>(), "", "8765", false);
+            Check(plain.IndexOf("--allow-local-paths") < 0, "老引擎不塞 --allow-local-paths");
+            Check(plain.IndexOf("--listen 127.0.0.1:8765") >= 0, "serve 参数里有监听地址");
+            string open = ServeHost.BuildArgs(@"E:\m", "a.safetensors", new List<string> { "x:1:branch" }, "", "8765", true);
+            Check(open.IndexOf(" --allow-local-paths") >= 0, "新引擎会带 --allow-local-paths");
+            Check(open.IndexOf("--allow-local-paths on") < 0, "开关必须是裸参数，不能带值");
+            Check(open.IndexOf("--lora \"x:1:branch\"") >= 0, "LoRA 参数仍然正确");
+            Check(!Core.ServeAllowsLocalPaths(""), "空路径不认为支持本地路径");
+            Check(!Core.ServeAllowsLocalPaths(@"E:\nope\tela.exe"), "不存在的 exe 不认为支持");
+
+            // 扫 exe 字符串的实现要能跨 8 MB 读块边界找到关键字（真引擎 120 MB，关键字可能在任意位置）
+            string probeDir = Path.Combine(Path.GetTempPath(), "tela_selftest_probe_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(probeDir);
+            try
+            {
+                byte[] want = Encoding.ASCII.GetBytes("allow-local-paths");
+                string withFlag = Path.Combine(probeDir, "with.exe");
+                string without = Path.Combine(probeDir, "without.exe");
+                using (FileStream fs = new FileStream(withFlag, FileMode.Create, FileAccess.Write))
+                {
+                    fs.SetLength(9L * 1024 * 1024);                    // 9 MB，关键字故意压在 8 MB 边界上
+                    fs.Seek(8L * 1024 * 1024 - 5, SeekOrigin.Begin);
+                    fs.Write(want, 0, want.Length);
+                }
+                using (FileStream fs = new FileStream(without, FileMode.Create, FileAccess.Write))
+                    fs.SetLength(9L * 1024 * 1024);
+                Check(Core.ServeAllowsLocalPaths(withFlag), "能在 exe 里扫到 allow-local-paths（跨读块边界）");
+                Check(!Core.ServeAllowsLocalPaths(without), "没有关键字时判定为不支持");
+            }
+            finally { try { Directory.Delete(probeDir, true); } catch { } }
+
             // 输出不覆盖
             string tmp = Path.Combine(Path.GetTempPath(), "tela_selftest_" + Guid.NewGuid().ToString("N") + ".mp4");
             File.WriteAllText(tmp, "x");
