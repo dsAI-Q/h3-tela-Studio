@@ -34,6 +34,26 @@ namespace TelaStudio
                 Environment.Exit(r.StartsWith("OK") ? 0 : 1);
             }
 
+            // --vig-probe <video>：数源视频帧数，并算出 Viggle 能跑多少帧（排查帧数不匹配用）
+            if (args.Length > 0 && args[0] == "--vig-probe")
+            {
+                if (!AttachConsole(-1)) AllocConsole();
+                FixConsoleEncoding();
+                string vp = Arg(args, "--url", "");
+                string wantS = Arg(args, "--want", "124");
+                int want;
+                if (!int.TryParse(wantS, out want)) want = 124;
+                double sec;
+                int n = EnvFixer.VideoFrameCount(vp, out sec);
+                int fit = Core.FitViggleFrames(want, n);
+                Console.WriteLine("源视频：" + vp);
+                Console.WriteLine("帧数=" + n + "　时长=" + sec.ToString("0.00") + " 秒");
+                Console.WriteLine("请求 " + want + " 帧 → 实际可跑 " + fit + " 帧（"
+                    + (fit > 0 ? Core.FramesToSeconds(fit).ToString("0.00") + " 秒" : "源视频太短") + "）");
+                Console.Out.Flush();
+                Environment.Exit(fit > 0 ? 0 : 1);
+            }
+
             if (args.Length > 0 && args[0] == "--selftest")
             {
                 if (!AttachConsole(-1)) AllocConsole();
@@ -95,9 +115,9 @@ namespace TelaStudio
             string modelsOpt = Arg(args, "--models", "");
             if (telaOpt.Length > 0) form.SetTelaPath(telaOpt);
             if (modelsOpt.Length > 0) form.SetModelsPath(modelsOpt);
-            string tabOpt = Arg(args, "--tab", "");
             // 支持逗号串，例如 --tab inpaint,ref2va：按顺序切一遍，
             // 用来复现「切进局部重绘页再切回来」的参数还原
+            string tabOpt = Arg(args, "--tab", "");
             if (tabOpt.Length > 0)
             {
                 foreach (string t in tabOpt.Split(','))
@@ -106,10 +126,14 @@ namespace TelaStudio
                     if (one.Length > 0) form.ShowTab(one);
                 }
             }
+            // 开发/支持用：不开跑也能把源视频塞进 Viggle 页，看帧数读数
+            string vigSrcOpt = Arg(args, "--vig-src", "");
+            if (vigSrcOpt.Length > 0) form.SetVigSrc(vigSrcOpt);
             // 开发用：打完当前参数就退出，不建窗口（回归验证用）
             if (Arg(args, "--print-preset", "0") == "1")
             {
                 Console.WriteLine(form.DiagPreset());
+                Console.WriteLine("viggle_src_frames=" + form.VigSrcFrames);
                 return;
             }
 
