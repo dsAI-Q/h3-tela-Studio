@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.4.6";
+        public const string Version = "0.4.7";
         public const string Title = "大圣Ai · tela-Studio";
         public const string DefaultPort = "8765";
 
@@ -414,6 +414,57 @@ namespace TelaStudio
         // ---------------- tela 版本 / 帧数 ----------------
 
         static readonly Dictionary<string, string> telaVerCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        static readonly Dictionary<string, bool> localPathCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// 这个 tela 的 serve 认不认 `--allow-local-paths`（0.5.5 起才有这个开关）。
+        /// 0.5.x 的 HTTP 接口默认**禁止**传本地文件路径（refs 会被 400 拒），必须带这个裸参数才放行。
+        /// 判断方式：直接扫 exe 里有没有这个字符串（一次几毫秒，按路径+修改时间缓存）。
+        /// </summary>
+        public static bool ServeAllowsLocalPaths(string exe)
+        {
+            if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) return false;
+            string key = exe + "|" + File.GetLastWriteTimeUtc(exe).Ticks;
+            lock (telaVerCache)
+            {
+                bool known;
+                if (localPathCache.TryGetValue(key, out known)) return known;
+            }
+            bool found = false;
+            try
+            {
+                byte[] needle = Encoding.ASCII.GetBytes("allow-local-paths");
+                using (FileStream fs = new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    byte[] buf = new byte[8 * 1024 * 1024];
+                    int keep = needle.Length - 1;
+                    int carry = 0;
+                    while (!found)
+                    {
+                        int n = fs.Read(buf, carry, buf.Length - carry);
+                        if (n <= 0) break;
+                        int total = carry + n;
+                        if (IndexOf(buf, total, needle) >= 0) { found = true; break; }
+                        carry = Math.Min(keep, total);
+                        Array.Copy(buf, total - carry, buf, 0, carry);
+                    }
+                }
+            }
+            catch { found = false; }
+            lock (telaVerCache) { localPathCache[key] = found; }
+            return found;
+        }
+
+        static int IndexOf(byte[] haystack, int length, byte[] needle)
+        {
+            for (int i = 0; i <= length - needle.Length; i++)
+            {
+                int j = 0;
+                while (j < needle.Length && haystack[i + j] == needle[j]) j++;
+                if (j == needle.Length) return i;
+            }
+            return -1;
+        }
 
         /// <summary>
         /// 读 tela.exe 的版本（`--version` 不加载 CUDA，几十毫秒）。按路径缓存，避免每敲一个字就 spawn 一次。
