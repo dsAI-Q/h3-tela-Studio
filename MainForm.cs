@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 namespace TelaStudio
 {
-    public class MainForm : Form
+    public partial class MainForm : Form
     {
         // 头部
         TextBox txtTela, txtModels;
@@ -122,17 +122,22 @@ namespace TelaStudio
         public MainForm()
         {
             Text = AppInfo.Title + " " + AppInfo.Version;
-            ClientSize = new Size(1020, 922);
-            MinimumSize = new Size(900, 680);
+            AutoScaleMode = AutoScaleMode.None;   // 绝对坐标布局，禁止二次缩放
+            ClientSize = new Size(1340, 940);
+            MinimumSize = new Size(1180, 760);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(245, 247, 247);
             try { Icon = Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location); } catch { }
 
             BuildHeader();
             BuildTabs();
+            BuildExtraTabs();
             BuildParams();
             BuildLog();
             BuildFooter();
+            BuildNav();
+            BuildAds();
+            HighlightNav();
 
             Load += delegate
             {
@@ -180,23 +185,31 @@ namespace TelaStudio
             title.Text = "大圣Ai · tela-Studio";
             title.ForeColor = Color.White;
             title.Font = new Font("Microsoft YaHei UI", 15f, FontStyle.Bold);
-            title.SetBounds(14, 6, 300, 30);
+            title.SetBounds(14, 4, 340, 28);
             head.Controls.Add(title);
 
             Label sub = new Label();
-            sub.Text = "sfumato tela · MiniMax-H3 本地推理";
+            sub.Text = "sfumato tela · MiniMax-H3 本地推理　·　tela-Studio v" + AppInfo.Version;
             sub.ForeColor = Color.FromArgb(178, 226, 226);
-            sub.SetBounds(14, 38, 300, 20);
+            sub.SetBounds(14, 30, 400, 18);
             head.Controls.Add(sub);
+
+            // 版本口径：每次升级都在这里写清楚要什么引擎/CUDA，粉丝对不上版本能自己查
+            Label ver = new Label();
+            ver.Text = "适配 tela ≥ " + AppInfo.EngineMin + "　cu128（CUDA 12.8+/R570+）或 cu134（CUDA 13.0+/R580+）";
+            ver.ForeColor = Color.FromArgb(255, 226, 150);
+            ver.Font = new Font("Microsoft YaHei UI", 8f);
+            ver.SetBounds(14, 48, 560, 16);
+            head.Controls.Add(ver);
 
             Label l1 = new Label();
             l1.Text = "tela 程序";
             l1.ForeColor = Color.FromArgb(200, 235, 235);
-            l1.SetBounds(330, 8, 70, 20);
+            l1.SetBounds(588, 8, 70, 20);
             head.Controls.Add(l1);
 
             txtTela = new TextBox();
-            txtTela.SetBounds(404, 5, 380, 24);
+            txtTela.SetBounds(660, 5, 430, 24);
             txtTela.Text = AppInfo.DefaultTelaExe;
             txtTela.TextChanged += delegate { CheckTela(); };
             txtTela.Enter += delegate { txtTela.SelectAll(); };
@@ -213,12 +226,12 @@ namespace TelaStudio
 
             btnPickTela = new Button();
             btnPickTela.Text = "选择";
-            btnPickTela.SetBounds(790, 4, 56, 25);
+            btnPickTela.SetBounds(1098, 4, 56, 25);
             btnPickTela.Click += delegate { PickTela(); };
             head.Controls.Add(btnPickTela);
 
             lblExeState = new Label();
-            lblExeState.SetBounds(330, 34, 660, 20);
+            lblExeState.SetBounds(588, 34, 720, 20);
             lblExeState.Text = "检查中…";
             lblExeState.ForeColor = Color.FromArgb(255, 226, 150);
             head.Controls.Add(lblExeState);
@@ -291,6 +304,8 @@ namespace TelaStudio
             lblExeState.ForeColor = (envReport != null && envReport.HasFatal)
                 ? Color.FromArgb(255, 190, 190)
                 : Color.FromArgb(170, 255, 210);
+            UpdateNavVersionText();
+            RefreshAdvancedInfo();
         }
 
         /// <summary>头部第三行只加一小段环境结论，不抢位置。</summary>
@@ -341,9 +356,13 @@ namespace TelaStudio
         void BuildTabs()
         {
             tabs = new TabControl();
-            tabs.SetBounds(12, 74, 996, 356);
-            tabs.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            tabs.SelectedIndexChanged += delegate { SyncMode(); };
+            tabs.SetBounds(186, 74, 1018, 356);
+            // 页签目录改到左侧（自己画导航），TabControl 只当内容容器用
+            tabs.Appearance = TabAppearance.FlatButtons;
+            tabs.SizeMode = TabSizeMode.Fixed;
+            tabs.ItemSize = new Size(0, 1);
+            tabs.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            tabs.SelectedIndexChanged += delegate { SyncMode(); HighlightNav(); };
             Controls.Add(tabs);
 
             tabRef = new TabPage("多模态参考 Ref2VA");
@@ -359,7 +378,7 @@ namespace TelaStudio
             tabRef.Controls.Add(txtPromptRef);
 
             // ---- 三个列表：图 / 视频 / 音频 ----
-            string[] heads = new string[] { "参考图（最多 9 张）", "参考视频（最多 3 段，含音频轨）", "参考音频（最多 3 段）" };
+            string[] heads = new string[] { "参考图（最多 9 张）", "参考视频（最多 16 段，含音频轨）", "参考音频（最多 16 段）" };
             int[] xs = new int[] { 12, 336, 660 };
             for (int i = 0; i < 3; i++)
             {
@@ -976,6 +995,9 @@ namespace TelaStudio
             if (t == tabViggle) return "viggle";
             if (t == tabInpaint) return "inpaint";
             if (t == tabBoard) return "board";
+            if (t == tabUpscale) return "upscale";
+            if (t == tabControl) return "control";
+            if (t == tabAdv) return "adv";
             return "ref2va";
         }
 
@@ -991,6 +1013,9 @@ namespace TelaStudio
                 case "viggle": tp = tabViggle; break;
                 case "inpaint": tp = tabInpaint; break;
                 case "board": tp = tabBoard; break;
+                case "upscale": tp = tabUpscale; break;
+                case "control": tp = tabControl; break;
+                case "adv": tp = tabAdv; break;
             }
             if (tp == null || !tabs.TabPages.Contains(tp)) return false;
             tabs.SelectedTab = tp;
@@ -1166,14 +1191,15 @@ namespace TelaStudio
 
         void AddRefVideo(string f)
         {
-            if (lstRefVideos.Items.Count >= 3) { Log("参考视频最多 3 段"); return; }
+            // tela 0.5.20 起单次 Ref2VA 最多 16 段参考视频
+            if (lstRefVideos.Items.Count >= 16) { Log("参考视频最多 16 段（tela 0.5.20 上限）"); return; }
             lstRefVideos.Items.Add(f);
             RefreshRefHint();
         }
 
         void AddRefAudio(string f)
         {
-            if (lstRefAudios.Items.Count >= 3) { Log("参考音频最多 3 段"); return; }
+            if (lstRefAudios.Items.Count >= 16) { Log("参考音频最多 16 段（tela 0.5.20 上限）"); return; }
             lstRefAudios.Items.Add(f);
             RefreshRefHint();
         }
@@ -1281,9 +1307,9 @@ namespace TelaStudio
         void BuildParams()
         {
             Panel p = new Panel();
-            p.SetBounds(12, 436, 996, 226);
+            p.SetBounds(186, 436, 1018, 226);
             p.BackColor = Color.White;
-            p.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            p.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             Controls.Add(p);
             p.BorderStyle = BorderStyle.FixedSingle;
 
@@ -1691,8 +1717,8 @@ namespace TelaStudio
         void BuildLog()
         {
             txtLog = new RichTextBox();
-            txtLog.SetBounds(12, 670, 996, 168);
-            txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+            txtLog.SetBounds(186, 670, 1018, 168);
+            txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             txtLog.ReadOnly = true;
             txtLog.BackColor = Color.FromArgb(18, 24, 26);
             txtLog.ForeColor = Color.FromArgb(210, 235, 235);
@@ -1702,8 +1728,8 @@ namespace TelaStudio
             Controls.Add(txtLog);
 
             // 两张二维码压在日志框右侧（不单独加框）
-            picQr1 = MakeQrPicture("qr_group.png", "qr_group.png", 798, 676, 98, 98);
-            picQr2 = MakeQrPicture("qr_comfy.png", "qr_comfy.png", 904, 676, 96, 96);
+            picQr1 = MakeQrPicture("qr_group.png", "qr_group.png", 986, 676, 98, 98);
+            picQr2 = MakeQrPicture("qr_comfy.png", "qr_comfy.png", 1092, 676, 96, 96);
         }
 
         PictureBox MakeQrPicture(string resName, string fileName, int x, int y, int w, int h)
@@ -1713,9 +1739,8 @@ namespace TelaStudio
             p.BackColor = Color.White;
             p.SizeMode = PictureBoxSizeMode.Zoom;
             p.BorderStyle = BorderStyle.None;
-            p.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            Bitmap bm = LoadResImage(resName, fileName);
-            if (bm != null) p.Image = bm;
+            p.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            Bitmap bm = LoadResImage(resName, fileName);            if (bm != null) p.Image = bm;
             Controls.Add(p);
             p.BringToFront();
             return p;
@@ -1846,7 +1871,7 @@ namespace TelaStudio
         void BuildFooter()
         {
             Panel f = new Panel();
-            f.SetBounds(0, 844, ClientSize.Width, 70);
+            f.SetBounds(0, 862, ClientSize.Width, 70);
             f.BackColor = Color.FromArgb(235, 240, 240);
             f.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(f);
@@ -1869,6 +1894,7 @@ namespace TelaStudio
                 if (worker == null || !worker.IsAlive) { Log("当前没有任务"); return; }
                 cancelRequested = true;
                 Log("已中断：正在关闭 tela serve（当前请求会被打断）");
+                try { if (upscaleProc != null) upscaleProc.Kill(); } catch { }
                 try { serve.Stop(); } catch { }
             };
             f.Controls.Add(btnCancel);
@@ -2013,6 +2039,10 @@ namespace TelaStudio
             cboLora.SelectedIndex = 0;
             RefreshLoraHint();
             RefreshRefModLists();
+            RefreshControlModels();
+            RefreshEncoders();
+            RefreshAdvancedInfo();
+            UpdateNavVersionText();
         }
 
         void SyncMode()
@@ -2044,6 +2074,8 @@ namespace TelaStudio
             }
 
             SyncCheckpointToMode();
+            HighlightNav();
+            RefreshAdvancedInfo();
         }
 
         // 局部重绘页自己的参数（进来套用、出去还原；用户在页内改过也会记住）
@@ -2348,6 +2380,19 @@ namespace TelaStudio
         void StartJob()
         {
             if (worker != null && worker.IsAlive) { Log("已有任务在跑"); return; }
+            // 「放大」页自己跑引擎，「控制/高级」是参数页：都要先说清楚，别拿空提示词去跑
+            string m0 = CurrentMode();
+            if (m0 == "upscale") { StartUpscale(); return; }
+            if (m0 == "control")
+            {
+                MessageBox.Show(this, "这一页只放 ControlNet 参数。\r\n\r\n选好模型和控制图后，去左侧「多模态参考 / 首尾帧 / AI 生图」填提示词，再点「开始生成」，参数会自动带上。", "提示");
+                return;
+            }
+            if (m0 == "adv")
+            {
+                MessageBox.Show(this, "这一页只放高级参数（省内存/提速/参考策略）。\r\n\r\n设置好以后去左侧生成页点「开始生成」即可。", "提示");
+                return;
+            }
             string exe = txtTela.Text.Trim();
             if (!File.Exists(exe)) { Log("找不到 tela.exe，请先选程序"); MessageBox.Show(this, "找不到 tela.exe", "提示"); return; }
             string md = txtModels.Text.Trim();
@@ -2602,10 +2647,54 @@ namespace TelaStudio
                 j.Options.Add("refmod=" + nm + ":" + ((double)numRefModStrength.Value).ToString("0.00"));
             }
 
+            // ---- 高级页：省内存 / 提速 / 参考策略 ----
+            if (numGpuLimit != null && numGpuLimit.Value > 0) j.GpuLimit = (int)numGpuLimit.Value;
+            if (chkSwigluOff != null) j.SwigluOff = chkSwigluOff.Checked;
+            if (cboSparkReblock != null && cboSparkReblock.SelectedIndex > 0)
+                j.SparkReblock = cboSparkReblock.SelectedItem.ToString();
+            if (cboStepCache != null && cboStepCache.SelectedIndex > 0)
+                j.StepCache = cboStepCache.SelectedItem.ToString();
+            if (numStepThresh != null) j.StepCacheThresh = (double)numStepThresh.Value;
+            if (cboRefScale != null && cboRefScale.SelectedIndex > 0)
+                j.RefScale = cboRefScale.SelectedIndex == 1 ? "match" : "max";
+            if (chkPromptOnly != null) j.PromptOnlyRefs = chkPromptOnly.Checked;
+            if (txtPins != null) j.Pins = txtPins.Text.Trim();
+            if (txtAudioWin != null) j.AudioWindow = txtAudioWin.Text.Trim();
+            if (cboPixFmt != null && cboPixFmt.SelectedIndex == 1) j.PixFmt = "yuv444p";
+            if (txtNameTemplate != null) j.NameTemplate = txtNameTemplate.Text.Trim();
+            if (cboTextEnc != null && cboTextEnc.SelectedIndex > 0) j.TextEncoder = cboTextEnc.SelectedItem.ToString();
+            if (cboPlatoKey != null && cboPlatoKey.SelectedIndex > 0) j.PlatoKey = cboPlatoKey.SelectedItem.ToString();
+            if (j.PlatoKey.Length > 0 && j.TextEncoder.Length == 0)
+            {
+                MessageBox.Show(this, "Plato Key 必须配一个小编码器一起用（高级页上面的「文本编码器」）。", "提示");
+                return null;
+            }
+
+            // ---- 控制页：ControlNet ----
+            if (chkCtrlOn != null && chkCtrlOn.Checked)
+            {
+                string cm = cboControlModel == null || cboControlModel.SelectedItem == null ? "" : cboControlModel.SelectedItem.ToString();
+                string cp = txtControlPath == null ? "" : txtControlPath.Text.Trim();
+                if (cm.Length == 0) { MessageBox.Show(this, "控制页：先选 ControlNet 模型（模型目录 model_patches 里）", "提示"); return null; }
+                if (cp.Length == 0 || !File.Exists(cp)) { MessageBox.Show(this, "控制页：控制图/视频不存在", "提示"); return null; }
+                j.ControlNet = cm;
+                j.Control = cp;
+                j.ControlStrength = (double)numCtrlStrength.Value;
+                j.ControlStart = (double)numCtrlStart.Value;
+                j.ControlEnd = (double)numCtrlEnd.Value;
+            }
+
             string ext = (j.Mode == "image" || j.Mode == "inpaint") ? ".png" : ".mp4";
             j.OutputPath = AutoOut.Length > 0
                 ? Core.UniquePath(AutoOut)
                 : Core.UniquePath(Core.MakeDefaultOutput(j.Mode, ext));
+            // 自定义命名模板（本地生效，不动引擎）
+            if (j.NameTemplate.Length > 0 && AutoOut.Length == 0)
+            {
+                string dir = Path.GetDirectoryName(j.OutputPath);
+                string nm = ApplyNameTemplate(j.NameTemplate, j);
+                if (nm.Length > 0) j.OutputPath = Core.UniquePath(Path.Combine(dir, nm + ext));
+            }
             j.Loras.Clear();
             if (cboLora.SelectedIndex > 0) j.Loras.Add(new LoraPick(cboLora.SelectedItem.ToString(), 1.0));
             foreach (LoraPick p in extraLoras)
@@ -2670,9 +2759,40 @@ namespace TelaStudio
                     Log("LoRA 共 " + shown.Count + " 个：" + string.Join("、", shown.ToArray()));
                 }
                 string loraSignature = Core.LoraSignature(activeLoras);
-                // 模型 / LoRA / DWD 变了要重启 serve
+                // 小编码器/Plato Key 是 serve 启动参数：变了必须重启
+                string encSignature = (job.TextEncoder ?? "") + "|" + (job.PlatoKey ?? "");
+                if (job.TextEncoder.Length > 0 && !Core.EngineHasFlag(exe, "--text-encoder"))
+                {
+                    Finish(false, "这个 tela 引擎不支持 --text-encoder（要 0.5.20+）。把高级页的文本编码器改回「默认 32B」。");
+                    return;
+                }
+                if (job.PlatoKey.Length > 0 && !Core.EngineHasFlag(exe, "--plato-key"))
+                {
+                    Finish(false, "这个 tela 引擎不支持 --plato-key（要 0.5.20+）。把高级页的 Plato Key 改回「不用」。");
+                    return;
+                }
+                if (job.ControlNet.Length > 0)
+                {
+                    if (!Core.EngineHasFlag(exe, "--controlnet"))
+                    {
+                        Finish(false, "这个 tela 引擎不支持 --controlnet（要 0.5.20+）。升级引擎，或在控制页取消勾选。");
+                        return;
+                    }
+                    if (chkWide.Checked)
+                    {
+                        Finish(false, "ControlNet 不能和「长视频窗口化」同时用（tela 会直接拒）。取消窗口化或取消 ControlNet。");
+                        return;
+                    }
+                    if (job.StepCache.Length > 0 || job.RefCache.Length > 0)
+                    {
+                        Finish(false, "ControlNet 不能和步进缓存 / DnA 参考缓存同时用（tela 会直接拒）。把这两个关掉再跑。");
+                        return;
+                    }
+                }
+                // 模型 / LoRA / DWD / 编码器 变了要重启 serve
                 if (!serve.IsRunning || serve.CurrentCheckpoint != checkpoint
-                    || serve.CurrentLora != loraSignature || serve.CurrentDwd != dwd)
+                    || serve.CurrentLora != loraSignature || serve.CurrentDwd != dwd
+                    || serve.CurrentEncoder != encSignature)
                 {
                     // 残留的 tela.exe 会白占显存，先提醒（不擅自杀，可能是你另一个任务）
                     try
@@ -2690,6 +2810,8 @@ namespace TelaStudio
                             + ((vt - vf) / 1024.0).ToString("0.0") + " GB；显存不富裕时删掉参考视频或缩短时长更稳。");
                     SetStatus("启动 tela serve（首次要加载 11 GB 权重，约 6~10 秒）…");
                     serve.RamLimitMb = job.RamLimitMb;
+                    serve.TextEncoder = job.TextEncoder;
+                    serve.PlatoKey = job.PlatoKey;
                     serve.Start(exe, modelsDir, checkpoint, loraSpecs, dwd, AppInfo.DefaultPort, Log);
                     if (!serve.WaitReady(120, Log))
                     {
@@ -2726,7 +2848,14 @@ namespace TelaStudio
                     string safe = Core.SafePath(refPath, out note);
                     if (note.Length > 0) Log(note);
                     if (safe != refPath) tempRefs.Add(safe);
-                    refs.Add(safe);
+                    // 参考图策略：:match / :max 跟 ComfyUI 对齐；:prompt 只进提示词编码器
+                    string spec = safe;
+                    if (job.Mode == "ref2va" || job.Mode == "image")
+                    {
+                        if (job.PromptOnlyRefs) spec += ":prompt";
+                        if (job.RefScale.Length > 0) spec += ":" + job.RefScale;
+                    }
+                    refs.Add(spec);
                 }
                 string first = job.FirstFrame, last = job.LastFrame;
                 if (first.Length > 0) { string n1; string s1 = Core.SafePath(first, out n1); if (n1.Length > 0) Log(n1); if (s1 != first) tempRefs.Add(s1); first = s1; }
@@ -2794,7 +2923,38 @@ namespace TelaStudio
                     body["window_blend"] = cboWinBlend.SelectedItem == null ? "auto" : cboWinBlend.SelectedItem.ToString();
                 }
                 if (job.Seed >= 0) body["seed"] = job.Seed;
-                // 引擎级参数（局部重绘的 canvas/mask/denoise/facefix、RefMod）
+                // 锁定帧 / 音频窗口 / 像素格式
+                bool pinsOk = job.Mode == "ref2va" || job.Mode == "fl2va" || job.Mode == "viggle";
+                if (pinsOk && job.Pins.Length > 0) body["pins"] = job.Pins;
+                if (job.AudioWindow.Length > 0 && job.Mode != "image" && job.Mode != "inpaint")
+                    body["audio"] = "forced:" + job.AudioWindow;
+                if (job.PixFmt.Length > 0) body["pix_fmt"] = job.PixFmt;
+                // 引擎级参数（局部重绘的 canvas/mask/denoise/facefix、RefMod、省内存/提速/控制）
+                if (job.GpuLimit > 0) job.Options.Add("gpu_limit=" + job.GpuLimit);
+                if (job.SwigluOff) job.Options.Add("swiglu_quant=off");
+                if (job.SparkReblock.Length > 0) job.Options.Add("spark_reblock_reuse=" + job.SparkReblock);
+                if (job.StepCache.Length > 0)
+                {
+                    job.Options.Add("step_cache=" + job.StepCache);
+                    job.Options.Add("step_cache_thresh=" + job.StepCacheThresh.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+                }
+                if (job.ControlNet.Length > 0)
+                {
+                    string n3, n4;
+                    string ctrlModel = job.ControlNet;
+                    if (!File.Exists(ctrlModel)) ctrlModel = Path.Combine(modelsDir, "model_patches", job.ControlNet);
+                    string safeCtrlModel = Core.SafePath(ctrlModel, out n4);
+                    if (n4.Length > 0) Log(n4);
+                    if (safeCtrlModel != ctrlModel) tempRefs.Add(safeCtrlModel);
+                    string safeControl = Core.SafePath(job.Control, out n3);
+                    if (n3.Length > 0) Log(n3);
+                    if (safeControl != job.Control) tempRefs.Add(safeControl);
+                    job.Options.Add("controlnet=" + safeCtrlModel + ":"
+                        + job.ControlStrength.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + ":"
+                        + job.ControlStart.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + ":"
+                        + job.ControlEnd.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+                    job.Options.Add("control=" + safeControl);
+                }
                 if (job.Options.Count > 0) body["options"] = job.Options.ToArray();
 
                 string json = Core.ToJson(body);
@@ -3313,6 +3473,7 @@ namespace TelaStudio
                 if (InvokeRequired) { BeginInvoke((Action)delegate { Finish(ok, msg); }); return; }
                 btnStart.Enabled = true;
                 btnCancel.Enabled = false;
+                if (btnUpscaleStart != null) btnUpscaleStart.Enabled = true;
                 bar.MarqueeAnimationSpeed = 0;
                 lblStatus.Text = msg;
                 lblStatus.ForeColor = ok ? Color.FromArgb(20, 110, 60) : Color.FromArgb(180, 40, 40);
