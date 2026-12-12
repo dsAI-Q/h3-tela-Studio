@@ -53,9 +53,9 @@ namespace TelaStudio
 
                 using (Graphics g = Graphics.FromImage(full))
                 {
-                    // 主渐变：深蓝黑 → 近黑，右上角稍亮
+                    // 主渐变：顶部高级深灰 → 底部近黑
                     using (LinearGradientBrush lg = new LinearGradientBrush(
-                        new Rectangle(0, 0, w, h), Color.FromArgb(22, 30, 45), Color.FromArgb(5, 7, 11), 115f))
+                        new Rectangle(0, 0, w, h), Color.FromArgb(44, 50, 60), Color.FromArgb(4, 6, 9), 90f))
                         g.FillRectangle(lg, 0, 0, w, h);
 
                     // 两团很淡的光，避免纯平
@@ -226,7 +226,7 @@ namespace TelaStudio
         public static readonly Color Line = Color.FromArgb(60, 82, 98);
         public static readonly Color BtnBg = Color.FromArgb(32, 44, 57);
 
-        public static readonly string Family = "SimHei";
+        public static readonly string Family = "Microsoft YaHei UI";
 
         public static void Apply(Control root)
         {
