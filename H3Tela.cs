@@ -13,9 +13,13 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.4.7";
+        public const string Version = "0.5.0";
         public const string Title = "大圣Ai · tela-Studio";
         public const string DefaultPort = "8765";
+
+        // 版本口径：界面和分享说明都用这组，粉丝对不上版本时一眼能看出该装哪个
+        public const string EngineMin = "0.5.20";
+        public const string EngineNote = "适配 tela 0.5.20（cu128：CUDA 12.8+/R570+　cu134：CUDA 13.0+/R580+）";
 
         /// <summary>
         /// tela.exe 默认位置：先找程序目录下的 tela/bin/tela.exe（便携布局），
@@ -176,6 +180,28 @@ namespace TelaStudio
         public double Denoise = 0.6;
         public bool FaceFix;
         public bool DiffDiffusion;
+
+        // ---- v0.5.0 新能力（都用 options / 顶层字段下发，没填就不发） ----
+        public string Pins = "";                // 把参考图钉在指定帧，如 "0" / "12,184"
+        public string AudioWindow = "";         // 只锁一段音频，如 "0.4s-2.8s"
+        public string PixFmt = "";              // "" | yuv420p | yuv444p
+        public string NameTemplate = "";        // 输出命名模板
+        public int GpuLimit = 0;                // 0=不限；10..100 是占用上限百分比
+        public bool SwigluOff;                  // true = --swiglu-quant off（更细的皮肤/颗粒）
+        public string SparkReblock = "";        // "" | on | off
+        public string StepCache = "";           // "" | reuse | tea | taylor
+        public double StepCacheThresh = 0.30;
+        public string RefScale = "";            // "" | match | max
+        public bool PromptOnlyRefs;             // true = 参考图/视频只进提示词编码器
+        public string TextEncoder = "";         // 空 = 模型目录里的默认 32B
+        public string PlatoKey = "";            // 小编码器的投影 key
+        public string Upscaler = "";            // "" | relayvsr | relayvsr-x4 | seedvr2 | seedvr2-7b
+        public string UpscaleInput = "";
+        public bool UpscaleDetail = true;
+        public int UpscaleInterval = 15;
+        public string ControlNet = "";          // model_patches 下的文件
+        public string Control = "";             // 控制图/视频
+        public double ControlStrength = 1.0, ControlStart = 0.0, ControlEnd = 1.0;
     }
 
     /// <summary>分镜里的一个镜头。</summary>
@@ -453,6 +479,63 @@ namespace TelaStudio
             catch { found = false; }
             lock (telaVerCache) { localPathCache[key] = found; }
             return found;
+        }
+
+        static readonly Dictionary<string, string> engineHelpCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// 读一次 `tela render --help` 的原文，缓存起来（每个 exe 一份，几十毫秒）。
+        /// 用来判断这个引擎到底认不认某个新参数——不同版本支持的面不一样，
+        /// 不能只按版本号猜（0.5.18 就没有 --upscaler/--controlnet/--plato-key）。
+        /// </summary>
+        public static string EngineHelp(string exe)
+        {
+            if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) return "";
+            string key = exe + "|" + File.GetLastWriteTimeUtc(exe).Ticks;
+            lock (engineHelpCache) { string known; if (engineHelpCache.TryGetValue(key, out known)) return known; }
+            string text = "";
+            try
+            {
+                ProcessStartInfo si = new ProcessStartInfo(exe, "render --help");
+                si.UseShellExecute = false;
+                si.CreateNoWindow = true;
+                si.RedirectStandardOutput = true;
+                si.RedirectStandardError = true;
+                si.WorkingDirectory = Path.GetDirectoryName(exe);
+                using (Process p = Process.Start(si))
+                {
+                    text = p.StandardOutput.ReadToEnd();
+                    if (text.Length < 200) text += p.StandardError.ReadToEnd();
+                    try { p.WaitForExit(8000); } catch { }
+                }
+            }
+            catch { text = ""; }
+            lock (engineHelpCache) { engineHelpCache[key] = text; }
+            return text;
+        }
+
+        /// <summary>这个引擎认不认某个命令行参数（扫 render --help 原文）。</summary>
+        public static bool EngineHasFlag(string exe, string flag)
+        {
+            string help = EngineHelp(exe);
+            if (help.Length == 0) return false;
+            return help.IndexOf(flag, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>
+        /// 这个 tela 是 cu128 还是 cu134 构建：看 bin 目录里的 CUDA 运行时 DLL 后缀。
+        /// 0.5.20 起 Windows 分两种包，混用会报缺 DLL。
+        /// </summary>
+        public static string EngineCudaVariant(string exe)
+        {
+            try
+            {
+                string dir = Path.GetDirectoryName(exe);
+                if (File.Exists(Path.Combine(dir, "cudart64_13.dll"))) return "cu134";
+                if (File.Exists(Path.Combine(dir, "cudart64_12.dll"))) return "cu128";
+            }
+            catch { }
+            return "";
         }
 
         static int IndexOf(byte[] haystack, int length, byte[] needle)
