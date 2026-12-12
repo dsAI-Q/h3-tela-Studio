@@ -206,13 +206,7 @@ namespace TelaStudio
             sub.SetBounds(14, 30, 400, 18);
             head.Controls.Add(sub);
 
-            // 版本口径：每次升级都在这里写清楚要什么引擎/CUDA，粉丝对不上版本能自己查
-            Label ver = new Label();
-            ver.Text = "适配 tela ≥ " + AppInfo.EngineMin + "　cu128（CUDA 12.8+/R570+）或 cu134（CUDA 13.0+/R580+）";
-            ver.ForeColor = Color.FromArgb(255, 226, 150);
-            ver.Font = new Font("Microsoft YaHei UI", 8f);
-            ver.SetBounds(14, 48, 560, 16);
-            head.Controls.Add(ver);
+            // 版本口径统一放在左侧导航底部（见 BuildNav），顶栏只留标题与程序路径
 
             Label l1 = new Label();
             l1.Text = "tela 程序";
