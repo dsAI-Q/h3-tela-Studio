@@ -36,6 +36,15 @@ namespace TelaStudio
             Check(open.IndexOf("--allow-local-paths on") < 0, "开关必须是裸参数，不能带值");
             Check(open.IndexOf("--lora \"x:1:branch\"") >= 0, "LoRA 参数仍然正确");
             Check(!Core.ServeAllowsLocalPaths(""), "空路径不认为支持本地路径");
+
+            // v0.5.0：小编码器 / Plato Key 走 serve 启动参数
+            string enc = ServeHost.BuildArgs(@"E:\m", "a.safetensors", new List<string>(), "", "8765", true,
+                @"E:\m\text_encoders\qwen3vl_2b.safetensors", @"E:\m\plato_keys\k.safetensors");
+            Check(enc.IndexOf("--text-encoder") >= 0, "serve 参数带 --text-encoder");
+            Check(enc.IndexOf("--plato-key") >= 0, "serve 参数带 --plato-key");
+            Check(enc.IndexOf("qwen3vl_2b.safetensors") >= 0, "编码器路径原样进参数");
+            string noEnc = ServeHost.BuildArgs(@"E:\m", "a.safetensors", new List<string>(), "", "8765", true);
+            Check(noEnc.IndexOf("--text-encoder") < 0, "没选小编码器就不塞参数");
             Check(!Core.ServeAllowsLocalPaths(@"E:\nope\tela.exe"), "不存在的 exe 不认为支持");
 
             // 扫 exe 字符串的实现要能跨 8 MB 读块边界找到关键字（真引擎 120 MB，关键字可能在任意位置）
@@ -225,10 +234,16 @@ namespace TelaStudio
             newKernel.TelaExeExists = true; newKernel.VcRuntimePresent = true; newKernel.FfmpegFound = true;
             newKernel.OutputWritable = true; newKernel.DiskFreeGb = 500; newKernel.CheckpointCount = 3;
             newKernel.TextEncoder = true; newKernel.VideoVae = true; newKernel.AudioVae = true;
-            newKernel.ImageVae = true; newKernel.RanDoctor = true; newKernel.TelaVersion = "0.4.27";
+            newKernel.ImageVae = true; newKernel.RanDoctor = true; newKernel.TelaVersion = "0.5.20";
             EnvReport rNewK = EnvCheck.Evaluate(doc, newKernel, @"E:\tela\bin\tela.exe", @"E:\h3-tela\models");
-            Check(rNewK.ToText().Contains("0.4.27"), "新内核显示版本号");
+            Check(rNewK.ToText().Contains("0.5.20"), "新内核显示版本号");
             Check(!rNewK.PendingFixes().Contains(EnvFix.Tela), "新内核不该要求重下 tela");
+
+            // 0.5.18：基础功能能用，但工具按 0.5.20 适配 → 应提示升级（不是「重下错误」）
+            LocalFacts midKernel = newKernel;
+            midKernel.TelaVersion = "0.5.18";
+            EnvReport rMid = EnvCheck.Evaluate(doc, midKernel, @"E:\tela\bin\tela.exe", @"E:\h3-tela\models");
+            Check(rMid.ToText().Contains("0.5.20"), "低一档引擎提示版本口径");
 
             // tela 版本号缓存（同一个 exe 读两次要走缓存、结果一致）
             string v1 = Core.TelaVersion(AppInfo.DefaultTelaExe);
