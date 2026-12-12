@@ -86,6 +86,17 @@ namespace TelaStudio
             catch { }
         }
 
+        /// <summary>滚动条刷黑 + 绿色箭头（原生控件只能这样处理）。</summary>
+        void HookDarkScroll(Control root)
+        {
+            foreach (Control c in root.Controls)
+            {
+                if (c is ListBox || c is RichTextBox || c is TextBox || c is ComboBox || c is NumericUpDown)
+                    DarkScroll.Apply(c);
+                HookDarkScroll(c);
+            }
+        }
+
         /// <summary>所有普通按钮改画圆角玻璃（RoundLink 有自己的一套，跳过）。</summary>
         void HookGlassButtons(Control root)
         {
@@ -119,8 +130,7 @@ namespace TelaStudio
             SmokeFx.SetTints(list);
         }
 
-        Font ScaledFont(Font baseFont, float scale)
-        {
+        Font ScaledFont(Font baseFont, float scale)        {
             if (baseFont == null) return null;
             if (scale < 0.85f) scale = 0.85f;
             if (scale > 2.2f) scale = 2.2f;
@@ -138,6 +148,145 @@ namespace TelaStudio
         {
             base.OnPaintBackground(e);
             SmokeFx.Paint(e.Graphics, this);
+        }
+    }
+
+    /// <summary>把原生滚动条刷黑，并在两端盖绿色箭头小块。</summary>
+    public static class DarkScroll
+    {
+        [System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern int SetWindowTheme(IntPtr h, string subApp, string subId);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+
+        const int WM_VSCROLL = 0x115;
+
+        public static void Apply(Control c)
+        {
+            string theme = (c is ComboBox) ? "DarkMode_CFD" : "DarkMode_Explorer";
+            try
+            {
+                if (c.IsHandleCreated) SetWindowTheme(c.Handle, theme, null);
+                else c.HandleCreated += delegate { try { SetWindowTheme(c.Handle, theme, null); } catch { } };
+            }
+            catch { }
+            // 富文本框自带的白滚动条主题管不了：直接关掉，用两端的绿色箭头滚
+            if (c is RichTextBox)
+            {
+                ((RichTextBox)c).ScrollBars = RichTextBoxScrollBars.None;
+                AddArrows(c);
+            }
+            else if (c is ListBox) AddArrows(c);
+        }
+
+        static void AddArrows(Control c)
+        {
+            Control p = c.Parent;
+            if (p == null) return;
+            Arrow a1 = new Arrow(p, c, true);
+            Arrow a2 = new Arrow(p, c, false);
+            Place(c, a1, true); Place(c, a2, false);
+            c.SizeChanged += delegate { Place(c, a1, true); Place(c, a2, false); };
+            c.LocationChanged += delegate { Place(c, a1, true); Place(c, a2, false); };
+            c.VisibleChanged += delegate { a1.Visible = c.Visible; a2.Visible = c.Visible; };
+        }
+
+        static void Place(Control c, Arrow a, bool up)
+        {
+            try
+            {
+                const int w = 17;
+                a.SetBounds(c.Left + c.Width - w, c.Top + (up ? 0 : c.Height - w), w, w);
+                a.Visible = NeedScroll(c);
+                a.BringToFront();
+            }
+            catch { }
+        }
+
+        static bool NeedScroll(Control c)
+        {
+            try
+            {
+                ListBox lb = c as ListBox;
+                if (lb != null) return lb.Items.Count > Math.Max(3, c.ClientSize.Height / Math.Max(1, lb.ItemHeight));
+                RichTextBox rt = c as RichTextBox;
+                if (rt != null) return rt.Lines.Length > Math.Max(3, c.ClientSize.Height / Math.Max(1, rt.Font.Height));
+            }
+            catch { }
+            return false;
+        }
+
+        class Arrow : Control
+        {
+            readonly Control target;
+            readonly bool up;
+            public Arrow(Control parent, Control target, bool up)
+            {
+                this.target = target; this.up = up;
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
+                    | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+                BackColor = Color.FromArgb(12, 16, 22);
+                Cursor = Cursors.Hand;
+                parent.Controls.Add(this);
+                BringToFront();
+            }
+            protected override void OnPaintBackground(PaintEventArgs e)
+            {
+                e.Graphics.Clear(BackColor);
+            }
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(70, 200, 120)))
+                {
+                    if (up) e.Graphics.FillPolygon(b, new Point[] { new Point(3, 12), new Point(8, 5), new Point(13, 12) });
+                    else e.Graphics.FillPolygon(b, new Point[] { new Point(3, 5), new Point(13, 5), new Point(8, 12) });
+                }
+            }
+            protected override void OnMouseDown(MouseEventArgs e)
+            {
+                try
+                {
+                    RichTextBox rt = target as RichTextBox;
+                    if (rt != null)
+                        SendMessage(target.Handle, 0xB6 /*EM_LINESCROLL*/, IntPtr.Zero, (IntPtr)(up ? -3 : 3));
+                    else
+                        SendMessage(target.Handle, WM_VSCROLL, (IntPtr)(up ? 0 : 1), IntPtr.Zero);
+                }
+                catch { }
+            }
+        }
+    }
+
+    /// <summary>去掉原生控件的 1px 边框（TabControl 的白边就靠它）。</summary>
+    public static class NativeCtl
+    {
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern int GetWindowLong(IntPtr h, int index);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern int SetWindowLong(IntPtr h, int index, int value);
+        [System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern int SetWindowTheme(IntPtr h, string subApp, string subId);
+
+        public static void RemoveBorder(Control c)
+        {
+            if (c == null) return;
+            if (!c.IsHandleCreated) { c.HandleCreated += delegate { Do(c); }; return; }
+            Do(c);
+        }
+
+        static void Do(Control c)
+        {
+            try
+            {
+                int style = GetWindowLong(c.Handle, -16);
+                SetWindowLong(c.Handle, -16, style & ~0x00800000);   // WS_BORDER
+                int ex = GetWindowLong(c.Handle, -20);
+                SetWindowLong(c.Handle, -20, ex & ~0x00000200);      // WS_EX_CLIENTEDGE
+                SetWindowTheme(c.Handle, "", "");                    // 去掉主题化边框
+            }
+            catch { }
         }
     }
 }
