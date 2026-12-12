@@ -14,9 +14,15 @@ namespace TelaStudio
         [DllImport("kernel32.dll")]
         static extern bool AllocConsole();
 
+        // 让窗口按物理像素排版：不声明 DPI 感知时，150% 缩放下 Windows 会把 1340×940
+        // 的界面放大到 2000×1410，小屏用户底部会跑到屏幕外。
+        [DllImport("user32.dll")]
+        static extern bool SetProcessDPIAware();
+
         [STAThread]
         static void Main(string[] args)
         {
+            try { SetProcessDPIAware(); } catch { }
             // 先开 TLS 1.2/1.3：GitHub 只收 1.2+，不开就是「未能创建 SSL/TLS 安全通道」
             EnvCheck.EnableModernTls();
 
