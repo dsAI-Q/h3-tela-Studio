@@ -53,7 +53,7 @@ namespace TelaStudio
 
         void BuildNav()
         {
-            navPanel = new Panel();
+            navPanel = new SmokeSurface();
             navPanel.SetBounds(10, 74, 168, 780);
             navPanel.BackColor = NavBg;
             navPanel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Bottom;
@@ -111,6 +111,21 @@ namespace TelaStudio
             lblNavCuda.SetBounds(10, 660, 150, 18);
             navPanel.Controls.Add(lblNavCuda);
 
+            // 飘烟开关（和 blog 一样给个关闭入口，状态存 data\ui.cfg）
+            CheckBox chkSmoke = new CheckBox();
+            chkSmoke.Text = "背景飘烟";
+            chkSmoke.ForeColor = Color.FromArgb(150, 170, 176);
+            chkSmoke.SetBounds(10, 690, 140, 22);
+            chkSmoke.Checked = LoadSmokePref();
+            SmokeFx.Enabled = chkSmoke.Checked;
+            chkSmoke.CheckedChanged += delegate
+            {
+                SmokeFx.Enabled = chkSmoke.Checked;
+                SaveSmokePref(chkSmoke.Checked);
+                Invalidate(true);
+            };
+            navPanel.Controls.Add(chkSmoke);
+
             UpdateNavVersionText();
         }
 
@@ -156,7 +171,7 @@ namespace TelaStudio
 
         void BuildAds()
         {
-            adPanel = new Panel();
+            adPanel = new SmokeSurface();
             adPanel.SetBounds(ClientSize.Width - 128, 74, 118, 780);
             adPanel.BackColor = NavBg;
             adPanel.Anchor = AnchorStyles.Top | AnchorStyles.Right | AnchorStyles.Bottom;
@@ -225,6 +240,27 @@ namespace TelaStudio
             catch (Exception ex) { MessageBox.Show("打不开链接：" + ex.Message + "\r\n\r\n" + url, "提示"); }
         }
 
+        static string SmokePrefPath
+        {
+            get { return Path.Combine(AppInfo.DataDir, "ui.cfg"); }
+        }
+
+        static bool LoadSmokePref()
+        {
+            try
+            {
+                if (!File.Exists(SmokePrefPath)) return true;
+                return File.ReadAllText(SmokePrefPath).IndexOf("smoke=0") < 0;
+            }
+            catch { return true; }
+        }
+
+        static void SaveSmokePref(bool on)
+        {
+            try { File.WriteAllText(SmokePrefPath, "smoke=" + (on ? "1" : "0"), new System.Text.UTF8Encoding(false)); }
+            catch { }
+        }
+
         /// <summary>圆形按钮：一圈品牌色 + 中间两个字母，点开对应网站。</summary>
         class RoundLink : Button
         {
@@ -277,7 +313,7 @@ namespace TelaStudio
 
         void BuildUpscaleTab()
         {
-            tabUpscale = new TabPage("放大 Upscale");
+            tabUpscale = new SmokeTabPage("放大 Upscale");
             tabUpscale.BackColor = Color.White;
             tabs.TabPages.Add(tabUpscale);
 
@@ -365,7 +401,7 @@ namespace TelaStudio
 
         void BuildControlTab()
         {
-            tabControl = new TabPage("控制 ControlNet");
+            tabControl = new SmokeTabPage("控制 ControlNet");
             tabControl.BackColor = Color.White;
             tabs.TabPages.Add(tabControl);
 
@@ -460,7 +496,7 @@ namespace TelaStudio
 
         void BuildAdvTab()
         {
-            tabAdv = new TabPage("高级选项");
+            tabAdv = new SmokeTabPage("高级选项");
             tabAdv.BackColor = Color.White;
             tabs.TabPages.Add(tabAdv);
 
