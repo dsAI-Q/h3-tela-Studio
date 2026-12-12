@@ -85,7 +85,7 @@ namespace TelaStudio
                 b.SetBounds(0, 6 + i * 44, 168, 40);
                 b.BackColor = NavBg;
                 b.ForeColor = NavFg;
-                b.Font = new Font("Microsoft YaHei UI", 9f);
+                b.Font = new Font("Microsoft YaHei UI", 10f);
                 b.Cursor = Cursors.Hand;
                 b.Click += delegate { SelectNav(idx); };
                 navPanel.Controls.Add(b);
