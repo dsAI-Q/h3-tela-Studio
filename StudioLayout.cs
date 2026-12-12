@@ -34,12 +34,15 @@ namespace TelaStudio
         void PlaceTabCover()
         {
             if (tabCover == null || tabs == null) return;
-            Rectangle t = tabs.Bounds;
-            const int w = 2;
-            tabCover[0].Bounds = new Rectangle(t.Left, t.Top, t.Width, w);
-            tabCover[1].Bounds = new Rectangle(t.Left, t.Top, w, t.Height);
-            tabCover[2].Bounds = new Rectangle(t.Right - w, t.Top, w, t.Height);
-            tabCover[3].Bounds = new Rectangle(t.Left, t.Bottom - w, t.Width, w);
+            // 白边画在页签显示区（DisplayRectangle）的边上，不是控件外框
+            Rectangle d = tabs.DisplayRectangle;
+            Rectangle t = new Rectangle(tabs.Left + d.Left, tabs.Top + d.Top, d.Width, d.Height);
+            const int w = 3;
+            // 顶部整条页签行也盖掉（隐藏了页签标题，这一行本来就是空的，但会画白线）
+            tabCover[0].Bounds = new Rectangle(tabs.Left, tabs.Top, tabs.Width, Math.Max(4, d.Top));
+            tabCover[1].Bounds = new Rectangle(t.Left - w, t.Top - w, w, t.Height + w * 2);
+            tabCover[2].Bounds = new Rectangle(t.Right, t.Top - w, w, t.Height + w * 2);
+            tabCover[3].Bounds = new Rectangle(t.Left - w, t.Bottom, t.Width + w * 2, w);
             foreach (Control c in tabCover) { c.Visible = tabs.Visible; c.BringToFront(); }
         }
 
