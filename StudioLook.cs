@@ -141,20 +141,38 @@ namespace TelaStudio
                 Paint(g, b);
                 Rectangle r = new Rectangle(0, 0, b.Width - 1, b.Height - 1);
                 int radius = Math.Min(14, Math.Max(7, b.Height / 2 - 2));
+                bool isNav = (b.Tag as string) == "nav";
                 Color back = b.BackColor;
                 int mx = Math.Max(back.R, Math.Max(back.G, back.B));
                 int mn = Math.Min(back.R, Math.Min(back.G, back.B));
                 bool accent = (mx - mn) > 45;
-                using (GraphicsPath path = RoundRect(r, radius))
+                if (isNav)
                 {
+                    // 和导航卡片同一层底色，避免每个按钮出现一块"方底"
+                    using (SolidBrush under = new SolidBrush(Color.FromArgb(120, 9, 13, 19)))
+                        g.FillRectangle(under, r);
+                }
+                // 导航项：只有选中（绿色）才画底，其他项不画，避免一排"框"
+                if (!isNav || accent)
+                {
+                    using (GraphicsPath path = RoundRect(r, radius))
                     using (SolidBrush fill = new SolidBrush(accent
                         ? Color.FromArgb(235, back)
                         : Color.FromArgb(150, 30, 41, 54)))
                         g.FillPath(fill, path);
                 }
                 Color txt = b.Enabled ? b.ForeColor : Color.FromArgb(110, 120, 130);
-                TextRenderer.DrawText(g, b.Text, b.Font, r, txt,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                if (isNav)
+                {
+                    Rectangle tr = new Rectangle(18, 0, b.Width - 24, b.Height);
+                    TextRenderer.DrawText(g, b.Text, b.Font, tr, txt,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                }
+                else
+                {
+                    TextRenderer.DrawText(g, b.Text, b.Font, r, txt,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                }
             }
             catch { }
         }
