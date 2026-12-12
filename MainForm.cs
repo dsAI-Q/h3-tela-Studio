@@ -142,6 +142,7 @@ namespace TelaStudio
             HighlightNav();
             Theme.Apply(this);
             HookGlassButtons(this);
+            HookDarkScroll(this);
             InitResponsive();
             // 设计尺寸 1340×940；默认窗口约 1920×1080（含边框），内容等比放大
             ClientSize = new Size(1904, 1041);
@@ -373,13 +374,8 @@ namespace TelaStudio
             tabs.ItemSize = new Size(0, 1);
             tabs.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             tabs.SelectedIndexChanged += delegate { SyncMode(); HighlightNav(); };
-            // TabControl 自带 1px 边框（浅色），用背景色盖掉，别留白边
-            tabs.Paint += delegate(object s, PaintEventArgs e)
-            {
-                using (Pen pen = new Pen(Theme.Bg, 2f))
-                    e.Graphics.DrawRectangle(pen, 0, 0, tabs.Width - 1, tabs.Height - 1);
-            };
             Controls.Add(tabs);
+            NativeCtl.RemoveBorder(tabs);   // 去掉 TabControl 自带的白边
 
             tabRef = new SmokeTabPage("多模态参考 Ref2VA");
             tabRef.BackColor = Color.White;
