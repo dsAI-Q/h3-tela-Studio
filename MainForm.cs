@@ -144,6 +144,7 @@ namespace TelaStudio
             HookGlassButtons(this);
             HookDarkScroll(this);
             InitResponsive();
+            EnsureTabCover();
             // 设计尺寸 1340×940；默认窗口约 1920×1080（含边框），内容等比放大
             ClientSize = new Size(1904, 1041);
             MinimumSize = new Size(1100, 680);
@@ -1323,7 +1324,7 @@ namespace TelaStudio
             p.BackColor = Color.White;
             p.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             Controls.Add(p);
-            p.BorderStyle = BorderStyle.FixedSingle;
+            p.BorderStyle = BorderStyle.None;   // 白边就是它画的，去掉
 
             int y = 10;
             // 分辨率 = 宽高比 + 百万像素（对齐 32）。numW/numH 内部照旧，算出来的值写进去。
