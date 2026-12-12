@@ -15,6 +15,33 @@ namespace TelaStudio
         float curSx = 1f, curSy = 1f;
         System.Windows.Forms.Timer resizeTimer;
         SmokeSurface headPanel, footPanel;
+        Control[] tabCover;
+
+        /// <summary>TabControl 的 1px 白边是系统画的，盖四条 2px 背景条最稳。</summary>
+        void EnsureTabCover()
+        {
+            if (tabCover != null || tabs == null) return;
+            tabCover = new Control[4];
+            for (int i = 0; i < 4; i++)
+            {
+                BgOverlay o = new BgOverlay();
+                o.Parent = this;
+                tabCover[i] = o;
+            }
+            PlaceTabCover();
+        }
+
+        void PlaceTabCover()
+        {
+            if (tabCover == null || tabs == null) return;
+            Rectangle t = tabs.Bounds;
+            const int w = 2;
+            tabCover[0].Bounds = new Rectangle(t.Left, t.Top, t.Width, w);
+            tabCover[1].Bounds = new Rectangle(t.Left, t.Top, w, t.Height);
+            tabCover[2].Bounds = new Rectangle(t.Right - w, t.Top, w, t.Height);
+            tabCover[3].Bounds = new Rectangle(t.Left, t.Bottom - w, t.Width, w);
+            foreach (Control c in tabCover) { c.Visible = tabs.Visible; c.BringToFront(); }
+        }
 
         void InitResponsive()
         {
@@ -82,6 +109,7 @@ namespace TelaStudio
                 }
                 ResumeLayout(true);
                 UpdateTints();
+                PlaceTabCover();
             }
             catch { }
         }
@@ -170,6 +198,8 @@ namespace TelaStudio
                 else c.HandleCreated += delegate { try { SetWindowTheme(c.Handle, theme, null); } catch { } };
             }
             catch { }
+            // 下拉框/数字框的 1px 系统边框：剥掉窗口样式，真正去掉
+            if (c is ComboBox || c is NumericUpDown) NativeCtl.StripBorder(c);
             // 富文本框自带的白滚动条主题管不了：直接关掉，用两端的绿色箭头滚
             if (c is RichTextBox)
             {
@@ -259,6 +289,87 @@ namespace TelaStudio
         }
     }
 
+    /// <summary>盖掉数字框右侧白色上下箭头，换成绿色小三角（点击照样加减）。</summary>
+    public static class SpinFix
+    {
+        public static void Apply(NumericUpDown n)
+        {
+            try
+            {
+                SpinCover c = new SpinCover(n);
+                if (n.Parent != null) n.Parent.Controls.Add(c);
+                Place(n, c);
+                n.LocationChanged += delegate { Place(n, c); };
+                n.SizeChanged += delegate { Place(n, c); };
+                n.VisibleChanged += delegate { c.Visible = n.Visible; };
+                c.BringToFront();
+            }
+            catch { }
+        }
+
+        static void Place(NumericUpDown n, SpinCover c)
+        {
+            try
+            {
+                const int w = 16;
+                c.SetBounds(n.Left + n.Width - w, n.Top, w, n.Height);
+                c.BringToFront();
+            }
+            catch { }
+        }
+
+        class SpinCover : Control
+        {
+            readonly NumericUpDown box;
+            public SpinCover(NumericUpDown n)
+            {
+                box = n;
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
+                    | ControlStyles.UserPaint, true);
+                BackColor = Theme.Field;
+                Cursor = Cursors.Hand;
+            }
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(70, 200, 120)))
+                {
+                    int cx = Width / 2;
+                    e.Graphics.FillPolygon(b, new Point[] { new Point(cx - 4, 7), new Point(cx + 4, 7), new Point(cx, 3) });
+                    e.Graphics.FillPolygon(b, new Point[] { new Point(cx - 4, Height - 7), new Point(cx + 4, Height - 7), new Point(cx, Height - 3) });
+                }
+                using (Pen p = new Pen(Color.FromArgb(40, 255, 255, 255)))
+                    e.Graphics.DrawLine(p, 0, Height / 2, Width, Height / 2);
+            }
+            protected override void OnMouseDown(MouseEventArgs e)
+            {
+                try
+                {
+                    decimal v = box.Value;
+                    v = (e.Y < Height / 2) ? Math.Min(box.Maximum, v + box.Increment) : Math.Max(box.Minimum, v - box.Increment);
+                    box.Value = v;
+                }
+                catch { }
+            }
+        }
+    }
+
+    /// <summary>只有渐变色的小覆盖条（盖掉原生白边）。</summary>
+    public class BgOverlay : Control
+    {
+        public BgOverlay()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+            TabStop = false;
+        }
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            SmokeFx.Paint(e.Graphics, this);
+        }
+    }
+
     /// <summary>去掉原生控件的 1px 边框（TabControl 的白边就靠它）。</summary>
     public static class NativeCtl
     {
@@ -274,6 +385,30 @@ namespace TelaStudio
             if (c == null) return;
             if (!c.IsHandleCreated) { c.HandleCreated += delegate { Do(c); }; return; }
             Do(c);
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+        /// <summary>剥掉下拉框/数字框的 1px 系统边框（WS_BORDER / WS_EX_CLIENTEDGE）。</summary>
+        public static void StripBorder(Control c)
+        {
+            if (c == null) return;
+            if (!c.IsHandleCreated) { c.HandleCreated += delegate { Strip(c); }; return; }
+            Strip(c);
+        }
+
+        static void Strip(Control c)
+        {
+            try
+            {
+                int style = GetWindowLong(c.Handle, -16);
+                SetWindowLong(c.Handle, -16, style & ~0x00800000);
+                int ex = GetWindowLong(c.Handle, -20);
+                SetWindowLong(c.Handle, -20, ex & ~0x00000200);
+                SetWindowPos(c.Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0027);  // NOMOVE|NOSIZE|NOZORDER|FRAMECHANGED
+            }
+            catch { }
         }
 
         static void Do(Control c)
