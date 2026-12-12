@@ -123,6 +123,8 @@ namespace TelaStudio
         {
             Text = AppInfo.Title + " " + AppInfo.Version;
             AutoScaleMode = AutoScaleMode.None;   // 绝对坐标布局，禁止二次缩放
+            Font = new Font("Microsoft YaHei UI", 9f);    // 基础字号保持紧凑（参数区格子多），
+                                                          // 标题/导航/推荐位单独放大，见 BuildHeader / BuildNav
             ClientSize = new Size(1340, 940);
             MinimumSize = new Size(1180, 760);
             StartPosition = FormStartPosition.CenterScreen;
@@ -139,6 +141,7 @@ namespace TelaStudio
             BuildAds();
             HighlightNav();
             Theme.Apply(this);
+            HookGlassButtons(this);
             InitResponsive();
             // 设计尺寸 1340×940；默认窗口约 1920×1080（含边框），内容等比放大
             ClientSize = new Size(1904, 1041);
@@ -192,7 +195,7 @@ namespace TelaStudio
             title.Text = "大圣Ai · tela-Studio";
             title.ForeColor = Color.White;
             title.Font = new Font("Microsoft YaHei UI", 15f, FontStyle.Bold);
-            title.SetBounds(14, 4, 340, 28);
+            title.SetBounds(14, 2, 340, 28);
             head.Controls.Add(title);
 
             Label sub = new Label();
@@ -1355,7 +1358,7 @@ namespace TelaStudio
             // 关掉自动宽度：否则文字一长，SetBounds 的宽度无效，
             // 标签会一路盖住右边的「步数」控件（v0.4.1 修）
             lblSize.AutoSize = false;
-            lblSize.SetBounds(330, y, 146, 20);
+            lblSize.SetBounds(336, y, 136, 20);
             lblSize.ForeColor = Color.FromArgb(120, 225, 160);
             p.Controls.Add(lblSize);
             ToolTip tipSize = new ToolTip();
@@ -1629,7 +1632,7 @@ namespace TelaStudio
                     string full = "= 按底图 " + w0 + " × " + h0 + "（" + mp.ToString("0.00") + " MP）"
                         + (mp > 2.0 ? "　底图偏大，会更慢" : "");
                     lblSize.Text = SizeTextFits(full, W) ? full : "= 按底图 " + w0 + " × " + h0;
-                    lblSize.ForeColor = mp > 2.0 ? Color.FromArgb(190, 120, 0) : Color.FromArgb(20, 110, 60);
+                    lblSize.ForeColor = mp > 2.0 ? Color.FromArgb(255, 200, 90) : Color.FromArgb(120, 225, 160);
                     return;
                 }
                 lblSize.Text = "= 按底图尺寸（选底图后自动）";
@@ -1641,7 +1644,7 @@ namespace TelaStudio
             const int WV = 136;
             lblSize.SetBounds(336, lblSize.Top, WV, 20);
             int w2 = (int)numW.Value, h2 = (int)numH.Value;
-            lblSize.ForeColor = Color.FromArgb(20, 110, 60);
+            lblSize.ForeColor = Color.FromArgb(120, 225, 160);
             string a = "= " + w2 + "×" + h2 + " · " + ((w2 * h2) / 1000000.0).ToString("0.00") + "MP";
             lblSize.Text = SizeTextFits(a, WV) ? a : "= " + w2 + "×" + h2;
         }
@@ -1727,7 +1730,7 @@ namespace TelaStudio
             txtLog.SetBounds(186, 670, 1018, 168);
             txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             txtLog.ReadOnly = true;
-            txtLog.BackColor = Color.FromArgb(18, 24, 26);
+            txtLog.BackColor = Color.FromArgb(14, 20, 27);
             txtLog.ForeColor = Color.FromArgb(210, 235, 235);
             txtLog.Font = logFont;
             txtLog.BorderStyle = BorderStyle.None;
