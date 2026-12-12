@@ -14,9 +14,12 @@ namespace TelaStudio
         public string CurrentCheckpoint = "";
         public string CurrentLora = "";
         public string CurrentDwd = "";      // pi-H3 DWD 适配器路径（走 --dwd-adapter）
+        public string CurrentEncoder = "";   // 文本编码器 + Plato Key 的组合签名
         public string LogPath = "";
         public string Version = "";          // tela 版本（从 /health 读，如 0.4.27）
         public int RamLimitMb = 0;           // >0 时给 tela 设 H3_HOST_PIN_LIMIT_MB（常驻内存上限）
+        public string TextEncoder = "";      // 空 = 引擎自己挑 32B；填了就是小编码器（Plato Key 配套）
+        public string PlatoKey = "";         // 小编码器投影 key（0.5.20 才有 --plato-key）
         bool v1Usable = true;
 
         /// <summary>v0.4.24 起才有 /v1/videos + /v1/images/generations；老内核继续走 /render。</summary>
@@ -35,10 +38,13 @@ namespace TelaStudio
 
         /// <summary>拼 serve 的启动参数（抽出来是为了能被自检覆盖）。</summary>
         public static string BuildArgs(string modelsDir, string checkpoint, List<string> loraSpecs,
-                                       string dwd, string port, bool allowLocalPaths)
+                                       string dwd, string port, bool allowLocalPaths,
+                                       string textEncoder = "", string platoKey = "")
         {
             string args = "serve --models \"" + modelsDir + "\"";
             if (!string.IsNullOrEmpty(checkpoint)) args += " --checkpoint \"" + checkpoint + "\"";
+            if (!string.IsNullOrEmpty(textEncoder)) args += " --text-encoder \"" + textEncoder + "\"";
+            if (!string.IsNullOrEmpty(platoKey)) args += " --plato-key \"" + platoKey + "\"";
             if (loraSpecs != null)
                 foreach (string spec in loraSpecs)
                     if (!string.IsNullOrEmpty(spec)) args += " --lora \"" + spec + "\"";
@@ -78,7 +84,7 @@ namespace TelaStudio
                     if (!string.IsNullOrEmpty(spec)) specs.Add(spec);
 
             string args = BuildArgs(modelsDir, checkpoint, specs, dwd, Port,
-                                    Core.ServeAllowsLocalPaths(exePath));
+                                    Core.ServeAllowsLocalPaths(exePath), TextEncoder, PlatoKey);
             if (log != null && Core.ServeAllowsLocalPaths(exePath))
                 log("已允许 tela 读取本地参考文件（0.5.x 默认禁止，不带这个开关会报 local file paths are not allowed）");
 
@@ -117,7 +123,10 @@ namespace TelaStudio
             CurrentCheckpoint = checkpoint;
             CurrentLora = string.Join("|", specs.ToArray());
             CurrentDwd = dwd;
+            CurrentEncoder = (TextEncoder ?? "") + "|" + (PlatoKey ?? "");
             if (log != null) log("已启动 tela serve（端口 " + Port + "，checkpoint " + checkpoint + "）");
+            if (log != null && !string.IsNullOrEmpty(TextEncoder))
+                log("文本编码器：" + Path.GetFileName(TextEncoder) + (string.IsNullOrEmpty(PlatoKey) ? "" : "　+ Plato Key " + Path.GetFileName(PlatoKey)));
         }
 
         void AppendLog(string line)
