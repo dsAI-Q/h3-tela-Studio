@@ -86,6 +86,28 @@ namespace TelaStudio
             catch { }
         }
 
+        /// <summary>所有普通按钮改画圆角玻璃（RoundLink 有自己的一套，跳过）。</summary>
+        void HookGlassButtons(Control root)
+        {
+            foreach (Control c in root.Controls)
+            {
+                if (c is Button && !(c is RoundLink))
+                {
+                    Button b = (Button)c;
+                    b.UseVisualStyleBackColor = false;
+                    b.FlatStyle = FlatStyle.Flat;
+                    b.FlatAppearance.BorderSize = 0;
+                    b.Paint += GlassBtnPaint;
+                }
+                HookGlassButtons(c);
+            }
+        }
+
+        void GlassBtnPaint(object s, PaintEventArgs e)
+        {
+            SmokeFx.DrawButton(e.Graphics, (Button)s);
+        }
+
         /// <summary>告诉背景层：哪块区域用什么底色（其余地方用全局深色）。</summary>
         void UpdateTints()
         {
