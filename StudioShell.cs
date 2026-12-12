@@ -111,21 +111,6 @@ namespace TelaStudio
             lblNavCuda.SetBounds(10, 660, 150, 18);
             navPanel.Controls.Add(lblNavCuda);
 
-            // 飘烟开关（和 blog 一样给个关闭入口，状态存 data\ui.cfg）
-            CheckBox chkSmoke = new CheckBox();
-            chkSmoke.Text = "背景飘烟";
-            chkSmoke.ForeColor = Color.FromArgb(150, 170, 176);
-            chkSmoke.SetBounds(10, 690, 140, 22);
-            chkSmoke.Checked = LoadSmokePref();
-            SmokeFx.Enabled = chkSmoke.Checked;
-            chkSmoke.CheckedChanged += delegate
-            {
-                SmokeFx.Enabled = chkSmoke.Checked;
-                SaveSmokePref(chkSmoke.Checked);
-                Invalidate(true);
-            };
-            navPanel.Controls.Add(chkSmoke);
-
             UpdateNavVersionText();
         }
 
@@ -169,6 +154,11 @@ namespace TelaStudio
             public Color Ring;
         }
 
+        readonly List<AdItem> ads = new List<AdItem>();
+        int adHover = -1;
+        int adTop = 36;
+        int adStep = 92;
+
         void BuildAds()
         {
             adPanel = new SmokeSurface();
@@ -177,61 +167,114 @@ namespace TelaStudio
             adPanel.Anchor = AnchorStyles.Top | AnchorStyles.Right | AnchorStyles.Bottom;
             Controls.Add(adPanel);
 
-            Label head = new Label();
-            head.Text = "✦ UP推荐";
-            head.ForeColor = Color.FromArgb(255, 200, 90);
-            head.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
-            head.SetBounds(8, 8, 102, 20);
-            head.TextAlign = ContentAlignment.MiddleCenter;
-            adPanel.Controls.Add(head);
+            ads.Clear();
+            ads.Add(new AdItem { Label = "油管\n大圣Ai自习室", Mono = "YT", Ring = Color.FromArgb(255, 60, 60),
+                Url = "https://www.youtube.com/@%E5%A4%A7%E5%9C%A3Ai%E8%87%AA%E4%B9%A0%E5%AE%A4" });
+            ads.Add(new AdItem { Label = "B站\n大圣Ai", Mono = "B", Ring = Color.FromArgb(80, 190, 255),
+                Url = "https://space.bilibili.com/2083795366" });
+            ads.Add(new AdItem { Label = "GitHub\n源码仓库", Mono = "GH", Ring = Color.FromArgb(220, 220, 220),
+                Url = "https://github.com/dsAI-Q/h3-tela-Studio" });
+            ads.Add(new AdItem { Label = "RH 中国站\n邀请码", Mono = "CN", Ring = Color.FromArgb(255, 150, 60),
+                Url = "https://www.runninghub.cn?inviteCode=cn-v1038" });
+            ads.Add(new AdItem { Label = "RH AI 站\n邀请码", Mono = "AI", Ring = Color.FromArgb(255, 120, 90),
+                Url = "https://www.runninghub.ai?inviteCode=rh-v1079" });
+            ads.Add(new AdItem { Label = "腾讯文档\n团队空间", Mono = "QQ", Ring = Color.FromArgb(90, 200, 255),
+                Url = "https://docs.qq.com/doc/DSk1wV1pzRFpqYVNB?no_promotion=1&is_blank_or_template=blank" });
+            ads.Add(new AdItem { Label = "大圣Ai\n播客", Mono = "播", Ring = Color.FromArgb(180, 140, 255),
+                Url = "https://dashengai.pages.dev/" });
 
-            AdItem[] items = new AdItem[]
+            // 整列由面板自己画：不再给每个圆钮一个子控件，圆外就不会出现方形底
+            adPanel.Paint += AdPanelPaint;
+            adPanel.MouseMove += delegate(object s, MouseEventArgs e)
             {
-                new AdItem { Label = "油管\n大圣Ai自习室", Mono = "YT", Ring = Color.FromArgb(255, 60, 60),
-                    Url = "https://www.youtube.com/@%E5%A4%A7%E5%9C%A3Ai%E8%87%AA%E4%B9%A0%E5%AE%A4" },
-                new AdItem { Label = "B站\n大圣Ai", Mono = "B", Ring = Color.FromArgb(80, 190, 255),
-                    Url = "https://space.bilibili.com/2083795366" },
-                new AdItem { Label = "GitHub\n源码仓库", Mono = "GH", Ring = Color.FromArgb(220, 220, 220),
-                    Url = "https://github.com/dsAI-Q/h3-tela-Studio" },
-                new AdItem { Label = "RH 中国站\n邀请码", Mono = "CN", Ring = Color.FromArgb(255, 150, 60),
-                    Url = "https://www.runninghub.cn?inviteCode=cn-v1038" },
-                new AdItem { Label = "RH AI 站\n邀请码", Mono = "AI", Ring = Color.FromArgb(255, 120, 90),
-                    Url = "https://www.runninghub.ai?inviteCode=rh-v1079" },
-                new AdItem { Label = "腾讯文档\n团队空间", Mono = "QQ", Ring = Color.FromArgb(90, 200, 255),
-                    Url = "https://docs.qq.com/doc/DSk1wV1pzRFpqYVNB?no_promotion=1&is_blank_or_template=blank" },
-                new AdItem { Label = "大圣Ai\n播客", Mono = "播", Ring = Color.FromArgb(180, 140, 255),
-                    Url = "https://dashengai.pages.dev/" },
+                int h = AdHit(e.Location);
+                if (h != adHover) { adHover = h; adPanel.Invalidate(); }
+                adPanel.Cursor = h >= 0 ? Cursors.Hand : Cursors.Default;
+            };
+            adPanel.MouseLeave += delegate { if (adHover != -1) { adHover = -1; adPanel.Invalidate(); } };
+            adPanel.MouseClick += delegate(object s, MouseEventArgs e)
+            {
+                int h = AdHit(e.Location);
+                if (h >= 0 && h < ads.Count) OpenUrl(ads[h].Url);
             };
 
-            int y = 36;
-            foreach (AdItem it in items)
+            // 生成时用的坐标只用于定位/命中
+            LayoutAds();
+        }
+
+        void LayoutAds()
+        {
+            if (adPanel == null) return;
+            adTop = 34;
+            int n = Math.Max(1, ads.Count);
+            adStep = Math.Max(70, (adPanel.Height - adTop - 30) / n);
+        }
+
+        Rectangle AdCircle(int i)
+        {
+            if (adPanel == null) return Rectangle.Empty;
+            int side = Math.Min(52, adStep - 34);
+            if (side < 30) side = 30;
+            int x = (adPanel.Width - side) / 2;
+            int y = adTop + i * adStep + 6;
+            return new Rectangle(x, y, side, side);
+        }
+
+        int AdHit(Point p)
+        {
+            for (int i = 0; i < ads.Count; i++)
             {
-                RoundLink btn = new RoundLink();
-                btn.SetBounds(33, y, 52, 52);
-                btn.Mono = it.Mono;
-                btn.RingColor = it.Ring;
-                string url = it.Url;
-                btn.Click += delegate { OpenUrl(url); };
-                adPanel.Controls.Add(btn);
+                Rectangle r = AdCircle(i);
+                r.Inflate(6, 6);
+                if (r.Contains(p)) return i;
+            }
+            return -1;
+        }
 
-                Label lb = new Label();
-                lb.Text = it.Label;
-                lb.ForeColor = Color.FromArgb(205, 215, 220);
-                lb.Font = new Font("Microsoft YaHei UI", 7.5f);
-                lb.SetBounds(4, y + 55, 110, 30);
-                lb.TextAlign = ContentAlignment.TopCenter;
-                adPanel.Controls.Add(lb);
+        void AdPanelPaint(object s, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            LayoutAds();
 
-                y += 92;
+            using (Font hf = new Font("SimHei", 10f, FontStyle.Bold))
+            using (SolidBrush hb = new SolidBrush(Color.FromArgb(255, 200, 90)))
+            {
+                SizeF sz = g.MeasureString("✦ UP推荐", hf);
+                g.DrawString("✦ UP推荐", hf, hb, (adPanel.Width - sz.Width) / 2f, 8f);
             }
 
-            Label tip = new Label();
-            tip.Text = "点圆钮\n浏览器打开";
-            tip.ForeColor = Color.FromArgb(120, 135, 142);
-            tip.Font = new Font("Microsoft YaHei UI", 7f);
-            tip.SetBounds(4, y, 110, 30);
-            tip.TextAlign = ContentAlignment.TopCenter;
-            adPanel.Controls.Add(tip);
+            for (int i = 0; i < ads.Count; i++)
+            {
+                AdItem it = ads[i];
+                Rectangle r = AdCircle(i);
+                bool on = (i == adHover);
+                using (SolidBrush fill = new SolidBrush(Color.FromArgb(on ? 55 : 36, 44, 51)))
+                    g.FillEllipse(fill, r);
+                Color ring = on ? ControlPaint.Light(it.Ring) : it.Ring;
+                using (Pen pen = new Pen(ring, on ? 3f : 2f))
+                    g.DrawEllipse(pen, r);
+                using (Font f = new Font("SimHei", it.Mono.Length > 2 ? 9f : 11f, FontStyle.Bold))
+                using (SolidBrush tb = new SolidBrush(Color.White))
+                {
+                    SizeF sz = g.MeasureString(it.Mono, f);
+                    g.DrawString(it.Mono, f, tb, r.X + (r.Width - sz.Width) / 2f, r.Y + (r.Height - sz.Height) / 2f);
+                }
+
+                string[] lines = it.Label.Split('\n');
+                using (Font lf = new Font("SimHei", 9f))
+                using (SolidBrush lb = new SolidBrush(on ? Color.White : Color.FromArgb(200, 212, 220)))
+                {
+                    float ly = r.Bottom + 4;
+                    foreach (string line in lines)
+                    {
+                        SizeF ls = g.MeasureString(line, lf);
+                        g.DrawString(line, lf, lb, (adPanel.Width - ls.Width) / 2f, ly);
+                        ly += lf.Height + 1;
+                    }
+                }
+            }
         }
 
         static void OpenUrl(string url)
@@ -270,23 +313,32 @@ namespace TelaStudio
 
             public RoundLink()
             {
-                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
+                    | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
                 FlatStyle = FlatStyle.Flat;
                 FlatAppearance.BorderSize = 0;
-                BackColor = NavBg;
+                BackColor = Color.Transparent;     // 不要黑底方块，圆外直接透出卡片
                 Cursor = Cursors.Hand;
                 TabStop = false;
                 MouseEnter += delegate { hover = true; Invalidate(); };
                 MouseLeave += delegate { hover = false; Invalidate(); };
             }
 
+            protected override void OnPaintBackground(PaintEventArgs e)
+            {
+                // 圆外铺和卡片一致的实色（必须不透明，否则会透出后面的文字，像黑方块/重影）
+                e.Graphics.Clear(Color.FromArgb(14, 19, 26));
+            }
+
             protected override void OnPaint(PaintEventArgs e)
             {
                 Graphics g = e.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.Clear(BackColor);
+                // 窗口被等比拉伸时保持正圆：取短边做直径
+                int side = Math.Min(Width, Height);
                 int pad = 3;
-                Rectangle r = new Rectangle(pad, pad, Width - pad * 2, Height - pad * 2);
+                Rectangle r = new Rectangle((Width - side) / 2 + pad, (Height - side) / 2 + pad,
+                    side - pad * 2, side - pad * 2);
                 Color ring = hover ? ControlPaint.Light(RingColor) : RingColor;
                 using (SolidBrush fill = new SolidBrush(Color.FromArgb(38, 44, 50)))
                     g.FillEllipse(fill, r);
