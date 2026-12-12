@@ -130,7 +130,7 @@ namespace TelaStudio
         {
             foreach (Control c in root.Controls)
             {
-                if (c is Button && !(c is RoundLink))
+                if (c is Button && !(c is RoundLink) && !(c is NavButton))
                 {
                     Button b = (Button)c;
                     b.UseVisualStyleBackColor = false;
@@ -199,11 +199,13 @@ namespace TelaStudio
             }
             catch { }
             // 下拉框/数字框的 1px 系统边框：剥掉窗口样式，真正去掉
-            if (c is ComboBox || c is NumericUpDown) NativeCtl.StripBorder(c);
-            // 富文本框自带的白滚动条主题管不了：直接关掉，用两端的绿色箭头滚
-            if (c is RichTextBox)
+            if (c is ComboBox || c is NumericUpDown || c is RichTextBox) NativeCtl.StripBorder(c);
+            // 多行文本框（TextField/RichTextBox）的白色滚动条：关掉，用两端绿色箭头滚
+            bool multi = c is RichTextBox || (c is TextBox && ((TextBox)c).Multiline);
+            if (multi)
             {
-                ((RichTextBox)c).ScrollBars = RichTextBoxScrollBars.None;
+                if (c is RichTextBox) ((RichTextBox)c).ScrollBars = RichTextBoxScrollBars.None;
+                else ((TextBox)c).ScrollBars = ScrollBars.None;
                 AddArrows(c);
             }
             else if (c is ListBox) AddArrows(c);
@@ -241,6 +243,8 @@ namespace TelaStudio
                 if (lb != null) return lb.Items.Count > Math.Max(3, c.ClientSize.Height / Math.Max(1, lb.ItemHeight));
                 RichTextBox rt = c as RichTextBox;
                 if (rt != null) return rt.Lines.Length > Math.Max(3, c.ClientSize.Height / Math.Max(1, rt.Font.Height));
+                TextBox tb = c as TextBox;
+                if (tb != null && tb.Multiline) return tb.Lines.Length > Math.Max(3, c.ClientSize.Height / Math.Max(1, tb.Font.Height));
             }
             catch { }
             return false;
@@ -279,7 +283,8 @@ namespace TelaStudio
                 try
                 {
                     RichTextBox rt = target as RichTextBox;
-                    if (rt != null)
+                    TextBox tb = (target as TextBox);
+                    if (rt != null || (tb != null && tb.Multiline))
                         SendMessage(target.Handle, 0xB6 /*EM_LINESCROLL*/, IntPtr.Zero, (IntPtr)(up ? -3 : 3));
                     else
                         SendMessage(target.Handle, WM_VSCROLL, (IntPtr)(up ? 0 : 1), IntPtr.Zero);
