@@ -78,7 +78,9 @@ namespace TelaStudio
             {
                 int idx = i;
                 Button b = new Button();
-                b.Text = "  " + icons[i] + "   " + names[i];
+                b.Text = "   " + icons[i] + "    " + names[i];
+                b.TextAlign = ContentAlignment.MiddleLeft;
+                b.Padding = new Padding(12, 0, 0, 0);
                 b.TextAlign = ContentAlignment.MiddleLeft;
                 b.FlatStyle = FlatStyle.Flat;
                 b.FlatAppearance.BorderSize = 0;
@@ -238,7 +240,7 @@ namespace TelaStudio
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             LayoutAds();
 
-            using (Font hf = new Font("SimHei", 10f, FontStyle.Bold))
+            using (Font hf = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold))
             using (SolidBrush hb = new SolidBrush(Color.FromArgb(255, 200, 90)))
             {
                 SizeF sz = g.MeasureString("✦ UP推荐", hf);
@@ -252,10 +254,10 @@ namespace TelaStudio
                 bool on = (i == adHover);
                 using (SolidBrush fill = new SolidBrush(Color.FromArgb(on ? 55 : 36, 44, 51)))
                     g.FillEllipse(fill, r);
-                Color ring = on ? ControlPaint.Light(it.Ring) : it.Ring;
+                Color ring = on ? Color.FromArgb(255, 214, 120) : Color.FromArgb(206, 166, 70);   // 暗黄
                 using (Pen pen = new Pen(ring, on ? 3f : 2f))
                     g.DrawEllipse(pen, r);
-                using (Font f = new Font("SimHei", it.Mono.Length > 2 ? 9f : 11f, FontStyle.Bold))
+                using (Font f = new Font("Microsoft YaHei UI", it.Mono.Length > 2 ? 9f : 11f, FontStyle.Bold))
                 using (SolidBrush tb = new SolidBrush(Color.White))
                 {
                     SizeF sz = g.MeasureString(it.Mono, f);
@@ -263,7 +265,7 @@ namespace TelaStudio
                 }
 
                 string[] lines = it.Label.Split('\n');
-                using (Font lf = new Font("SimHei", 9f))
+                using (Font lf = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold))
                 using (SolidBrush lb = new SolidBrush(on ? Color.White : Color.FromArgb(200, 212, 220)))
                 {
                     float ly = r.Bottom + 4;
