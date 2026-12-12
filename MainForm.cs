@@ -138,6 +138,12 @@ namespace TelaStudio
             BuildNav();
             BuildAds();
             HighlightNav();
+            Theme.Apply(this);
+            InitResponsive();
+            // 设计尺寸 1340×940；默认窗口约 1920×1080（含边框），内容等比放大
+            ClientSize = new Size(1904, 1041);
+            MinimumSize = new Size(1100, 680);
+            SmokeFx.Attach(this);
 
             Load += delegate
             {
@@ -175,6 +181,7 @@ namespace TelaStudio
         void BuildHeader()
         {
             Panel head = new Panel();
+            headPanel = null;   // 顶栏保持纯色（加烟会和内部标签的背景重绘打架，出现色块）
             head.SetBounds(0, 0, 1020, 66);
             head.BackColor = Color.FromArgb(12, 74, 78);
             Controls.Add(head);
@@ -365,7 +372,7 @@ namespace TelaStudio
             tabs.SelectedIndexChanged += delegate { SyncMode(); HighlightNav(); };
             Controls.Add(tabs);
 
-            tabRef = new TabPage("多模态参考 Ref2VA");
+            tabRef = new SmokeTabPage("多模态参考 Ref2VA");
             tabRef.BackColor = Color.White;
             tabs.TabPages.Add(tabRef);
 
@@ -473,7 +480,7 @@ namespace TelaStudio
             // 页签只有 356 高，RefMod 行放在 302，别再加东西
 
             // FL2VA
-            tabFL = new TabPage("首尾帧 FL2VA");
+            tabFL = new SmokeTabPage("首尾帧 FL2VA");
             tabFL.BackColor = Color.White;
             tabs.TabPages.Add(tabFL);
 
@@ -520,7 +527,7 @@ namespace TelaStudio
             tabFL.Controls.Add(chkAspectFL);
 
             // AI 生图（文生图 / 图像编辑）
-            tabImg = new TabPage("AI 生图");
+            tabImg = new SmokeTabPage("AI 生图");
             tabImg.BackColor = Color.White;
             tabs.TabPages.Add(tabImg);
 
@@ -590,7 +597,7 @@ namespace TelaStudio
             SyncImgMode();
 
             // ---------------- Viggle 视频编辑 ----------------
-            tabViggle = new TabPage("Viggle 视频编辑");
+            tabViggle = new SmokeTabPage("Viggle 视频编辑");
             tabViggle.BackColor = Color.White;
             tabs.TabPages.Add(tabViggle);
 
@@ -716,7 +723,7 @@ namespace TelaStudio
 
         void BuildInpaintTab()
         {
-            tabInpaint = new TabPage("局部重绘");
+            tabInpaint = new SmokeTabPage("局部重绘");
             tabInpaint.BackColor = Color.White;
             if (InpaintTabVisible) tabs.TabPages.Add(tabInpaint);
 
@@ -839,7 +846,7 @@ namespace TelaStudio
 
         void BuildBoardTab()
         {
-            tabBoard = new TabPage("分镜");
+            tabBoard = new SmokeTabPage("分镜");
             tabBoard.BackColor = Color.White;
             tabs.TabPages.Add(tabBoard);
 
@@ -1306,7 +1313,7 @@ namespace TelaStudio
 
         void BuildParams()
         {
-            Panel p = new Panel();
+            SmokeSurface p = new SmokeSurface();
             p.SetBounds(186, 436, 1018, 226);
             p.BackColor = Color.White;
             p.Anchor = AnchorStyles.Top | AnchorStyles.Left;
@@ -1348,8 +1355,8 @@ namespace TelaStudio
             // 关掉自动宽度：否则文字一长，SetBounds 的宽度无效，
             // 标签会一路盖住右边的「步数」控件（v0.4.1 修）
             lblSize.AutoSize = false;
-            lblSize.SetBounds(336, y, 118, 20);
-            lblSize.ForeColor = Color.FromArgb(20, 110, 60);
+            lblSize.SetBounds(330, y, 146, 20);
+            lblSize.ForeColor = Color.FromArgb(120, 225, 160);
             p.Controls.Add(lblSize);
             ToolTip tipSize = new ToolTip();
             tipSize.SetToolTip(lblSize, "局部重绘：输出尺寸＝底图尺寸，宽高各自向下对齐 32");
@@ -1870,7 +1877,8 @@ namespace TelaStudio
 
         void BuildFooter()
         {
-            Panel f = new Panel();
+            SmokeSurface f = new SmokeSurface();
+            footPanel = f;
             f.SetBounds(0, 862, ClientSize.Width, 70);
             f.BackColor = Color.FromArgb(235, 240, 240);
             f.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
