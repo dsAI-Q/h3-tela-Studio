@@ -16,7 +16,7 @@ namespace TelaStudio
         Panel navPanel;
         readonly List<Button> navBtns = new List<Button>();
         readonly List<TabPage> navPages = new List<TabPage>();
-        Label lblNavVer, lblNavEngine, lblNavCuda;
+        Label lblNavVer, lblNavEngine, lblNavCuda, lblNavEnv;
 
         // 右侧广告位
         Panel adPanel;
@@ -78,40 +78,41 @@ namespace TelaStudio
             {
                 int idx = i;
                 Button b = new Button();
-                b.Text = "   " + icons[i] + "    " + names[i];
+                b.Text = names[i];
                 b.TextAlign = ContentAlignment.MiddleLeft;
-                b.Padding = new Padding(12, 0, 0, 0);
-                b.TextAlign = ContentAlignment.MiddleLeft;
+                b.Padding = new Padding(18, 0, 0, 0);
                 b.FlatStyle = FlatStyle.Flat;
                 b.FlatAppearance.BorderSize = 0;
                 b.SetBounds(0, 6 + i * 44, 168, 40);
                 b.BackColor = NavBg;
                 b.ForeColor = NavFg;
-                b.Font = new Font("Microsoft YaHei UI", 10f);
+                b.Font = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold);
                 b.Cursor = Cursors.Hand;
                 b.Click += delegate { SelectNav(idx); };
                 navPanel.Controls.Add(b);
                 navBtns.Add(b);
             }
 
-            // 版本说明：粉丝对不上版本时看这里
+            // 版本/环境：统一放导航底部，粉丝对不上版本时看这里
             lblNavVer = new Label();
-            lblNavVer.Text = "tela-Studio v" + AppInfo.Version;
-            lblNavVer.ForeColor = Color.FromArgb(150, 170, 176);
-            lblNavVer.SetBounds(10, 620, 150, 18);
+            lblNavVer.ForeColor = Color.FromArgb(190, 206, 214);
+            lblNavVer.SetBounds(12, 612, 150, 18);
             navPanel.Controls.Add(lblNavVer);
 
             lblNavEngine = new Label();
-            lblNavEngine.Text = "引擎 tela ≥ " + AppInfo.EngineMin;
             lblNavEngine.ForeColor = Color.FromArgb(150, 170, 176);
-            lblNavEngine.SetBounds(10, 640, 150, 18);
+            lblNavEngine.SetBounds(12, 632, 150, 18);
             navPanel.Controls.Add(lblNavEngine);
 
             lblNavCuda = new Label();
-            lblNavCuda.Text = "cu128 / cu134";
             lblNavCuda.ForeColor = Color.FromArgb(150, 170, 176);
-            lblNavCuda.SetBounds(10, 660, 150, 18);
+            lblNavCuda.SetBounds(12, 652, 150, 18);
             navPanel.Controls.Add(lblNavCuda);
+
+            lblNavEnv = new Label();
+            lblNavEnv.ForeColor = Color.FromArgb(150, 200, 170);
+            lblNavEnv.SetBounds(12, 680, 150, 34);
+            navPanel.Controls.Add(lblNavEnv);
 
             UpdateNavVersionText();
         }
@@ -127,6 +128,18 @@ namespace TelaStudio
             string cu = Core.EngineCudaVariant(exe);
             lblNavCuda.Text = cu.Length > 0 ? cu + " 构建" : "cu128 / cu134";
             lblNavCuda.ForeColor = cu.Length > 0 ? Color.FromArgb(150, 200, 180) : Color.FromArgb(180, 160, 120);
+
+            if (lblNavEnv != null)
+            {
+                string env;
+                Color c = Color.FromArgb(150, 200, 170);
+                if (envReport == null) { env = "环境 检测中…"; c = Color.FromArgb(170, 170, 150); }
+                else if (envReport.HasFatal) { env = "环境 × 有缺失"; c = Color.FromArgb(255, 150, 150); }
+                else if (envReport.WarnCount > 0) { env = "环境 ! " + envReport.WarnCount + " 项注意"; c = Color.FromArgb(255, 210, 120); }
+                else env = "环境 √ 正常";
+                lblNavEnv.Text = env + Environment.NewLine + "适配 tela ≥ " + AppInfo.EngineMin;
+                lblNavEnv.ForeColor = c;
+            }
         }
 
         void SelectNav(int idx)
@@ -145,6 +158,7 @@ namespace TelaStudio
                 bool on = (navPages[i] == cur);
                 navBtns[i].BackColor = on ? NavSel : NavBg;
                 navBtns[i].ForeColor = on ? Color.White : NavFg;
+                navBtns[i].Invalidate();
             }
         }
 
@@ -304,6 +318,65 @@ namespace TelaStudio
         {
             try { File.WriteAllText(SmokePrefPath, "smoke=" + (on ? "1" : "0"), new System.Text.UTF8Encoding(false)); }
             catch { }
+        }
+
+        /// <summary>左侧导航项：图标固定列 + 文字左对齐（自绘，避免图标宽度把文字挤歪）。</summary>
+        class NavButton : Button
+        {
+            public string Icon = "";
+            public string Label = "";
+            public bool Selected;
+            bool hover;
+
+            public NavButton()
+            {
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
+                    | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+                FlatStyle = FlatStyle.Flat;
+                FlatAppearance.BorderSize = 0;
+                BackColor = Color.Transparent;
+                Cursor = Cursors.Hand;
+                TabStop = false;
+                MouseEnter += delegate { hover = true; Invalidate(); };
+                MouseLeave += delegate { hover = false; Invalidate(); };
+            }
+
+            protected override void OnPaintBackground(PaintEventArgs e)
+            {
+                e.Graphics.Clear(Color.FromArgb(14, 19, 26));
+                SmokeFx.Paint(e.Graphics, this);
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(120, 9, 13, 19)))
+                    e.Graphics.FillRectangle(b, ClientRectangle);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                Rectangle r = new Rectangle(4, 3, Width - 8, Height - 6);
+                using (GraphicsPath path = SmokeFx.RoundRect(r, 10))
+                {
+                    if (Selected)
+                        using (SolidBrush b = new SolidBrush(Color.FromArgb(235, 24, 132, 112)))
+                            g.FillPath(b, path);
+                    else if (hover)
+                        using (SolidBrush b = new SolidBrush(Color.FromArgb(26, 255, 255, 255)))
+                            g.FillPath(b, path);
+                }
+                Color fg = Selected ? Color.White : Color.FromArgb(205, 218, 226);
+                using (Font fi = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold))
+                using (SolidBrush b = new SolidBrush(Selected ? Color.White : Color.FromArgb(150, 200, 180)))
+                {
+                    SizeF sz = g.MeasureString(Icon, fi);
+                    g.DrawString(Icon, fi, b, 12f, (Height - sz.Height) / 2f - 1);
+                }
+                using (Font fl = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold))
+                using (SolidBrush b = new SolidBrush(fg))
+                {
+                    float ty = (Height - fl.Height) / 2f;
+                    g.DrawString(Label, fl, b, 42f, ty);
+                }
+            }
         }
 
         /// <summary>圆形按钮：一圈品牌色 + 中间两个字母，点开对应网站。</summary>
