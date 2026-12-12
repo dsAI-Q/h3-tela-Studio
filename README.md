@@ -7,6 +7,28 @@
 
 ![日志框里的品牌名片](screenshots/adcard.png)
 
+## 版本对照（装错版本先看这里）
+
+| tela-Studio | 适配的 tela 引擎 | CUDA / 驱动 | 说明 |
+|---|---|---|---|
+| **v0.5.0（当前）** | **tela ≥ 0.5.20** | **cu128：CUDA 12.8+/R570+**；**cu134：CUDA 13.0+/R580+** | 左侧导航 + 右侧推荐位；放大 / ControlNet / 省内存（Plato Key、GPU 节流）；参考视频/音频 16 段 |
+| v0.4.7 | tela 0.4.24 ~ 0.5.19（cu128） | CUDA 12.8+/R570+ | 基础出片、分镜、局部重绘、Viggle。**0.5.20 的 cu134 包会误报缺 DLL** |
+| v0.4.0 及更早 | tela 0.4.x | CUDA 12.8/R570+ | 老界面 |
+
+引擎的 cu128 / cu134 两种包由驱动决定：`nvidia-smi` 右上角 CUDA Version ≥ 13.0 装 cu134（476 MB，带 L2 缓存优化），否则装 cu128（600 MB）。
+界面标题下方和左下角都会显示**当前引擎实际版本 + cu 分支**，对不上时按上表换包即可。
+
+## v0.5.0 新增
+
+- **界面**：页签目录移到左侧导航，中间操作区，右侧「UP推荐」圆形按钮广告位（点击用默认浏览器打开）。
+- **放大页**：RelayVSR 2×/4×、SeedVR2 / SeedVR2-7B，独立放大现成视频或图片（不用先渲染）。
+- **控制页**：ControlNet-Union v2（姿态/深度/边缘），模型可复用 ComfyUI 的 `models/controlnet`。
+- **高级页**：`--plato-key` 小编码器（25.6 GB 32B → 2B/4B/8B）、`--gpu-limit` GPU 占用上限、`--swiglu-quant off`、
+  `--spark-reblock-reuse`、`--step-cache tea/reuse/taylor`、参考图 `:match/:max/:prompt`、锁定帧 pins、音频窗口、yuv444p、命名模板。
+- **下载**：自动按驱动选 cu128 / cu134；新增「只下 ControlNet-Union（6.3 GB）」。
+- **环境检测**：不再硬编码 `h3.dll` / `_12` 的 DLL，cu134 和 0.5.20 改名后不会误报；版本提示按上表口径。
+- 参考视频/音频上限 3 → 16 段。
+
 ## 为什么用 tela（和 ncnn 版比）
 
 | | h3-ncnn-Studio（ncnn 后端） | **tela-Studio（tela 后端）** |
@@ -29,7 +51,7 @@
 
 ## 快速开始
 
-1. **下载 tela**：从 [tela Releases](https://github.com/sfumato-ai/tela/releases) 拿最新版 `tela-windows-x86_64.zip`，解压到任意英文目录（例如 `E:\h3-tela\tela`）。
+1. **下载 tela**：从 [tela Releases](https://github.com/sfumato-ai/tela/releases) 拿最新版。**cu128 用 `tela-windows-x86_64-cu128.zip`，cu134 用 `tela-windows-x86_64-cu134.zip`**（工具里的「下载…」会自动按你的驱动选），解压到任意英文目录（例如 `E:\h3-tela\tela`）。
 2. **准备模型**（约 34 GB，三个模式都下才完整）：
 
 ```
@@ -63,7 +85,7 @@ mklink /J "E:\h3-tela\models\vae" "E:\ComfyUI\...\models\vae"
 
 | 页签 | tela checkpoint | 说明 |
 |---|---|---|
-| 多模态参考 Ref2VA | `minimax-h3-ref2va-int4` | 最多 **9 张参考图** + **3 段参考视频** + **3 段参考音频** |
+| 多模态参考 Ref2VA | `minimax-h3-ref2va-int4` | 最多 **9 张参考图** + **16 段参考视频** + **16 段参考音频** |
 | 首尾帧 FL2VA | `minimax-h3-fl2va-int4` | 首帧必填；尾帧可空（空了自由收尾） |
 | **AI 生图** | `minimax-h3-image-int4` 或 `ref2va` | 文生图（只给提示词）/ 图像编辑（给参考图 + 提示词） |
 
@@ -147,8 +169,8 @@ Ref2VA 页有三列列表，拖文件进去会自动按扩展名分流：
 | 列表 | 上限 | 提示词里怎么指代 |
 |---|---|---|
 | 参考图 | 9 张 | `<Picture 1>` … `<Picture 9>` |
-| 参考视频 | 3 段 | `<Video 1>` … `<Video 3>`（自带音频轨会被一起用上） |
-| 参考音频 | 3 段 | `<Audio 1>` … `<Audio 3>` |
+| 参考视频 | 16 段 | `<Video 1>` … `<Video 16>`（自带音频轨会被一起用上） |
+| 参考音频 | 16 段 | `<Audio 1>` … `<Audio 16>` |
 
 参考视频就是「按这段视频的动作/镜头改」——给一张人物图 + 一段视频，
 提示词写「把 `<Video 1>` 里的人换成 `<Picture 1>` 里的女子，保持动作和镜头」，
