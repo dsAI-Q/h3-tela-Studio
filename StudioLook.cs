@@ -235,8 +235,22 @@ namespace TelaStudio
             foreach (Control k in root.Controls) Apply(k);
         }
 
-        static bool IsLight(Color c) { return c.GetBrightness() > 0.75f; }
-        static bool IsDefaultText(Color c) { return c.ToArgb() == Color.Black.ToArgb() || c.ToArgb() == SystemColors.ControlText.ToArgb(); }
+        /// <summary>裁掉控件最外 1px（用于 FlatStyle 自绘边框）。</summary>
+        static void ClampBorder(Control c)
+        {
+            EventHandler apply = delegate
+            {
+                try
+                {
+                    c.Region = new Region(new Rectangle(1, 1, Math.Max(1, c.Width - 2), Math.Max(1, c.Height - 2)));
+                }
+                catch { }
+            };
+            apply(null, null);
+            c.SizeChanged += apply;
+        }
+
+        static bool IsLight(Color c) { return c.GetBrightness() > 0.75f; }        static bool IsDefaultText(Color c) { return c.ToArgb() == Color.Black.ToArgb() || c.ToArgb() == SystemColors.ControlText.ToArgb(); }
 
         static void ApplyFont(Control c)
         {
@@ -289,6 +303,8 @@ namespace TelaStudio
                 cb.FlatStyle = FlatStyle.Flat;
                 cb.BackColor = Field;
                 cb.ForeColor = Ink;
+                // FlatStyle 会在客户区里画一圈 1px 边框：把外圈 1px 裁掉
+                ClampBorder(cb);
                 return;
             }
             if (c is ListBox)
@@ -301,8 +317,10 @@ namespace TelaStudio
             }
             if (c is NumericUpDown)
             {
-                c.BackColor = Field;
-                c.ForeColor = Ink;
+                NumericUpDown n = (NumericUpDown)c;
+                n.BorderStyle = BorderStyle.None;
+                n.BackColor = Field;
+                n.ForeColor = Ink;
                 return;
             }
             if (c is Button)
