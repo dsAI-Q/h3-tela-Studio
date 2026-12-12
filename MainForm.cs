@@ -194,7 +194,7 @@ namespace TelaStudio
             Label title = new Label();
             title.Text = "大圣Ai · tela-Studio";
             title.ForeColor = Color.White;
-            title.Font = new Font("Microsoft YaHei UI", 15f, FontStyle.Bold);
+            title.Font = new Font("SimHei", 17f, FontStyle.Bold);
             title.SetBounds(14, 2, 340, 28);
             head.Controls.Add(title);
 
@@ -373,6 +373,12 @@ namespace TelaStudio
             tabs.ItemSize = new Size(0, 1);
             tabs.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             tabs.SelectedIndexChanged += delegate { SyncMode(); HighlightNav(); };
+            // TabControl 自带 1px 边框（浅色），用背景色盖掉，别留白边
+            tabs.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(Theme.Bg, 2f))
+                    e.Graphics.DrawRectangle(pen, 0, 0, tabs.Width - 1, tabs.Height - 1);
+            };
             Controls.Add(tabs);
 
             tabRef = new SmokeTabPage("多模态参考 Ref2VA");
