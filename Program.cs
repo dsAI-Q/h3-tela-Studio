@@ -14,9 +14,15 @@ namespace TelaStudio
         [DllImport("kernel32.dll")]
         static extern bool AllocConsole();
 
+        // 让窗口按物理像素排版：不声明 DPI 感知时，150% 缩放下 Windows 会把 1340×940
+        // 的界面放大到 2000×1410，小屏用户底部会跑到屏幕外。
+        [DllImport("user32.dll")]
+        static extern bool SetProcessDPIAware();
+
         [STAThread]
         static void Main(string[] args)
         {
+            try { SetProcessDPIAware(); } catch { }
             // 先开 TLS 1.2/1.3：GitHub 只收 1.2+，不开就是「未能创建 SSL/TLS 安全通道」
             EnvCheck.EnableModernTls();
 
@@ -107,6 +113,14 @@ namespace TelaStudio
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            // 界面线程出异常时别弹系统框卡死：写到程序目录，方便排查
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += delegate(object s, System.Threading.ThreadExceptionEventArgs e)
+            {
+                try { System.IO.File.WriteAllText(System.IO.Path.Combine(AppInfo.AppDir, "last-error.txt"), e.Exception.ToString()); }
+                catch { }
+                try { Console.WriteLine(e.Exception.ToString()); } catch { }
+            };
 
             MainForm form = new MainForm();
             ParseAutoRun(args, form);
@@ -154,7 +168,81 @@ namespace TelaStudio
                     MessageBox.Show("tela-Studio 已经在运行了。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
+                if (Arg(args, "--dump-layout", "") == "1")
+                {
+                    form.Show();
+                    System.Windows.Forms.Application.DoEvents();
+                    System.Threading.Thread.Sleep(600);
+                    System.Windows.Forms.Application.DoEvents();
+                    System.Text.StringBuilder sb = new System.Text.StringBuilder();
+                    sb.AppendLine("client " + form.ClientSize);
+                    sb.AppendLine("diag " + form.DiagLayout());
+                    foreach (System.Windows.Forms.Control c in MainForm.Kids(form))
+                        Dump(c, sb, 0);
+                    System.IO.File.WriteAllText(@"E:\h3-tela\build\layout.txt", sb.ToString(), new System.Text.UTF8Encoding(false));
+                    form.Close();
+                    return;
+                }
+                // 开发用：--shot 文件.png → 显示窗口、等布局稳定、截图后自己退出（不用外部截图工具）
+                string shotPath = Arg(args, "--shot", "");
+                if (shotPath.Length > 0)
+                {
+                    string sz = Arg(args, "--size", "");
+                    if (sz.Length > 0)
+                    {
+                        string[] ab = sz.ToLower().Split('x');
+                        int sw, sh;
+                        if (ab.Length == 2 && int.TryParse(ab[0], out sw) && int.TryParse(ab[1], out sh))
+                            form.SetClientSizeForTest(sw, sh);
+                    }
+                    form.Show();
+                    System.Windows.Forms.Application.DoEvents();
+                    System.Threading.Thread.Sleep(900);
+                    System.Windows.Forms.Application.DoEvents();
+                    // --size2：显示之后再改一次尺寸，验证「拖动窗口时」的重排
+                    string sz2 = Arg(args, "--size2", "");
+                    if (sz2.Length > 0)
+                    {
+                        string[] ab2 = sz2.ToLower().Split('x');
+                        int sw2, sh2;
+                        if (ab2.Length == 2 && int.TryParse(ab2[0], out sw2) && int.TryParse(ab2[1], out sh2))
+                        {
+                            form.SetClientSizeForTest(sw2, sh2);
+                            System.Windows.Forms.Application.DoEvents();
+                            System.Threading.Thread.Sleep(700);
+                            System.Windows.Forms.Application.DoEvents();
+                        }
+                    }
+                    SaveShot(form, shotPath);
+                    form.Close();
+                    return;
+                }
                 Application.Run(form);
+            }
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool GetWindowRect(IntPtr h, out RECT r);
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct RECT { public int L, T, R, B; }
+
+        static void SaveShot(System.Windows.Forms.Form f, string path)
+        {
+            RECT r;
+            GetWindowRect(f.Handle, out r);
+            int w = r.R - r.L, h = r.B - r.T;
+            if (w <= 0 || h <= 0) return;
+            using (System.Drawing.Bitmap bmp = new System.Drawing.Bitmap(w, h))
+            {
+                using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(bmp))
+                {
+                    IntPtr dc = g.GetHdc();
+                    PrintWindow(f.Handle, dc, 2);
+                    g.ReleaseHdc(dc);
+                }
+                bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
             }
         }
 
@@ -163,6 +251,19 @@ namespace TelaStudio
             for (int i = 0; i < a.Length - 1; i++)
                 if (a[i] == name) return a[i + 1];
             return def;
+        }
+
+        static void Dump(System.Windows.Forms.Control c, System.Text.StringBuilder sb, int depth)
+        {
+            if (depth > 3) return;
+            string txt = "";
+            try { txt = (c.Text ?? "").Replace("\r", " ").Replace("\n", " "); } catch { }
+            if (txt.Length > 18) txt = txt.Substring(0, 18);
+            sb.AppendLine(new string(' ', depth * 2) + c.GetType().Name + " " + c.Name + " [" + c.Bounds + "] '" + txt + "'"
+                + " vis=" + c.Visible + " en=" + c.Enabled + " bk=" + c.BackColor.ToArgb().ToString("X6") + " fc=" + c.ForeColor.ToArgb().ToString("X6")
+                + " hd=" + c.IsHandleCreated + " f=" + (int)(c.Font.Size * 10) + " pv=" + c.Parent.GetType().Name
+                + " scr=" + c.PointToScreen(System.Drawing.Point.Empty) + " z=" + c.Parent.Controls.GetChildIndex(c));
+            foreach (System.Windows.Forms.Control k in MainForm.Kids(c)) Dump(k, sb, depth + 1);
         }
 
         /// <summary>开关型参数（不带值），如 --facefix。</summary>

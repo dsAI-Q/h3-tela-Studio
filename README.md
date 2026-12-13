@@ -7,6 +7,21 @@
 
 ![日志框里的品牌名片](screenshots/adcard.png)
 
+## 版本与引擎适配
+
+| tela-Studio | 需要的 tela 引擎 | CUDA | 说明 |
+|---|---|---|---|
+| **0.6.0**（当前） | **0.5.20+** | cu128（CUDA 12.8+/R570+）或 cu134（CUDA 13.0+/R580+） | 界面重做（1920×1080 可缩放）、0.5.20 全功能、ControlNet-Union v2、RelayVSR |
+| 0.5.x | 0.5.0 ~ 0.5.20 | 同上 | 界面迭代、广告位、左导航 |
+| 0.4.x | 0.4.24+ | cu128 | 只有基础生成 |
+
+**0.6.0 这一版做了什么**
+
+- 引擎适配到 **tela 0.5.20（abi v5）**；cu134 包体积更小、`L2::cache_hint` 更快，程序按 `nvidia-smi` 自动选包
+- 修掉 0.5.20 的接口变化：`--gpu-limit` / `--vram-budget` 改为 serve 启动参数（HTTP 传会被 400 拒），Viggle 必须有参考图，`--pins` 按「每张参考图一个帧号」校验
+- 界面：左侧导航 + 中间工作区 + 右侧 UP 推荐，默认 1920×1080，可拖四边四角缩放；深色渐变、无白边、绿色滚动条
+- 新增：分镜 Storyboard、ControlNet-Union v2、RelayVSR / SeedVR2 放大、RefMod、DAV 适配器、长视频窗口化、步进缓存、Plato Key 小编码器
+
 ## 为什么用 tela（和 ncnn 版比）
 
 | | h3-ncnn-Studio（ncnn 后端） | **tela-Studio（tela 后端）** |
@@ -76,10 +91,10 @@ Ref2VA 和 FL2VA 各有自己的宽高比复选框。
 
 底部「下载…」按钮：
 
-- **① 下载 tela 程序**（约 595 MB）：从 GitHub 下 `tela-windows-x86_64.zip`，解压到安装目录\tela
+- **① 下载 tela 程序**（cu128 约 573 MB / cu134 约 454 MB）：从 GitHub 下 `tela-windows-x86_64-cu128.zip` 或 `tela-windows-x86_64-cu134.zip`，解压到安装目录\tela
   - 地址是 `/releases/latest/download/…`，**每次点都是官方的最新正式版**（预发布版不算）
   - 已经装过就不会自动再下；想升级就再点一次 ①，会覆盖旧目录
-  - 下完会打一行版本，例如 `完成：…\tela\bin\tela.exe　（sfumato tela 0.4.27 (abi v2)）`
+  - 下完会打一行版本，例如 `完成：…\tela\bin\tela.exe　（sfumato tela 0.5.20 (abi v5)）`
 - **② 下载模型**（约 36 GB）：三个 INT4 checkpoint + 2D Image VAE，自动断点续传
 
 装好之后整个目录拷到别的电脑就能用，不用再配环境。
@@ -91,10 +106,10 @@ Ref2VA 和 FL2VA 各有自己的宽高比复选框。
 ```
 [正常] tela 程序：E:\h3-tela\tela\bin\tela.exe
 [正常] tela 运行文件：tela.dll / h3.dll / cudart / cublasLt 齐全
-[正常] tela 自检：doctor 正常（abi v2）
-[正常] tela 版本：0.4.27（/v1 接口：真进度条、参考缓存可用）
-[正常] 显卡 / 驱动：RTX 5070 Ti（sm_120）　驱动 CUDA 13.4　运行时 CUDA 12.8
-[正常] CUDA 运行时：tela 包自带 12.8，不用装 CUDA Toolkit
+[正常] tela 自检：doctor 正常（abi v5）
+[正常] tela 版本：0.5.20（/v1 接口：真进度条、参考缓存可用）
+[正常] 显卡 / 驱动：RTX 5070 Ti（sm_120）　驱动 CUDA 13.4　运行时 CUDA 13.4
+[正常] CUDA 运行时：tela 包自带 13.4，不用装 CUDA Toolkit
 [正常] 显存：共 15 GB，当前空闲 14 GB
 [正常] VC++ 运行库：vcruntime140 / msvcp140 已装
 [正常] ffmpeg：tools\ffmpeg\bin\ffmpeg.exe
@@ -158,17 +173,20 @@ Ref2VA 页有三列列表，拖文件进去会自动按扩展名分流：
 （subject_definitions / summary / retention_analysis / detailed_description /
 overall_soundscape / non_diegetic_music），代码里有参考链接。
 
-## 内核版本与接口（v0.2.3）
+## 内核版本与接口
 
 tela 内核更新很快（一天能发好几个版本）。工具会自动适配，不用你管：
 
 | 你装的 tela | 走哪个接口 | 你会看到 |
 |---|---|---|
-| **0.4.24 及以上**（建议） | `/v1/videos` + `/v1/images/generations` | **真进度条**（0→100%）、实时耗时、参考缓存可用 |
+| **0.5.20 及以上**（建议） | `/v1/videos` + `/v1/images/*` | 真进度条、参考缓存、显存/GPU 上限（serve 级）、ControlNet-Union v2、RelayVSR |
+| 0.4.24 ~ 0.5.19 | `/v1/videos` + `/v1/images/generations` | 真进度条（0→100%）、实时耗时、参考缓存可用 |
 | 0.4.11 ~ 0.4.23 | 老的 `/render` | 跑马灯进度条（没有百分比），其余功能照旧 |
 
 启动时读 `/health` 的 `version` 判断；`/v1` 一旦返回 404 会自动退回 `/render`，
-**装老内核不会炸，只是没有进度条**。头部会显示当前内核版本，例如「程序就绪　tela 0.4.27」。
+**装老内核不会炸，只是没有进度条**。头部会显示当前内核版本，例如「程序就绪　tela 0.5.20」。
+
+> 0.5.20 起 `--gpu-limit` / `--vram-budget` 不能再走 HTTP（会 400），工具会改用 `tela serve` 的启动参数；改这两项会自动重启 serve。
 
 ### 真进度条
 
@@ -343,7 +361,7 @@ Ref2VA 页勾「按首图宽高比」、FL2VA 页勾「按首帧宽高比」后�
 - 一次只能跑一个任务（接口是同步的，取消要等当前请求返回）。
 - 界面关闭时会杀掉 `tela serve`，下次启动要重新加载 6 秒。
 - Image 模式需要单独的 `minimax-h3-image-int4` 权重。
-- 需要 NVIDIA 驱动支持 CUDA 12.8+；tela 包内自带 cublas/cudart，不用装 CUDA Toolkit。
+- 需要 NVIDIA 驱动支持 CUDA 12.8+（cu128 包）或 CUDA 13.0+ / R580+（cu134 包）；tela 包内自带 cublas/cudart，不用装 CUDA Toolkit。
 - `ffmpeg` 要在 PATH 里（tela 用它封装 mp4）。没有也没关系：「环境检测」→「一键安装缺失项」
   会装到程序目录 `tools\ffmpeg\bin`，并自动加到 `tela serve` 的 PATH，不动系统环境变量。
 - **真进度条要 tela 0.4.24+**；更老的内核自动退回 `/render`，功能都能用，只是进度条变跑马灯。

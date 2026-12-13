@@ -13,16 +13,78 @@ namespace TelaStudio
     public class ModelDownloadForm : Form
     {
         TextBox txtDir;
-        Button btnPickDir, btnTela, btnModels, btnExtra, btnClose;
+        Button btnPickDir, btnTela, btnModels, btnExtra, btnControl, btnClose;
         ProgressBar bar;
         Label lblStatus, lblFile;
         RichTextBox txtLog;
         Thread worker;
         volatile bool cancel;
 
-        // tela 程序包
-        const string TelaZipUrl = "https://github.com/sfumato-ai/tela/releases/latest/download/tela-windows-x86_64.zip";
-        const string TelaZipName = "tela-windows-x86_64.zip";
+        // tela 程序包：0.5.20 起 Windows 分 cu128 / cu134，按驱动 CUDA 版本自动选
+        const string TelaRepo = "https://github.com/sfumato-ai/tela/releases/latest/download/";
+
+        /// <summary>按 nvidia-smi 的 CUDA 版本选包：13.x → cu134（476 MB），否则 cu128（600 MB）。</summary>
+        string ChooseTelaAsset(out string why)
+        {
+            why = "";
+            try
+            {
+                string smi = FindNvidiaSmi();
+                if (!string.IsNullOrEmpty(smi))
+                {
+                    ProcessStartInfo si = new ProcessStartInfo(smi);
+                    si.UseShellExecute = false;
+                    si.CreateNoWindow = true;
+                    si.RedirectStandardOutput = true;
+                    using (Process p = Process.Start(si))
+                    {
+                        string outp = p.StandardOutput.ReadToEnd();
+                        try { p.WaitForExit(5000); } catch { }
+                        System.Text.RegularExpressions.Match m =
+                            System.Text.RegularExpressions.Regex.Match(outp, @"CUDA Version:\s*(\d+)\.(\d+)");
+                        if (m.Success)
+                        {
+                            int major = int.Parse(m.Groups[1].Value);
+                            if (major >= 13)
+                            {
+                                why = "驱动 CUDA " + m.Groups[1].Value + "." + m.Groups[2].Value + " → cu134（L2 缓存优化）";
+                                return "tela-windows-x86_64-cu134.zip";
+                            }
+                            why = "驱动 CUDA " + m.Groups[1].Value + "." + m.Groups[2].Value + " → cu128";
+                            return "tela-windows-x86_64-cu128.zip";
+                        }
+                    }
+                }
+            }
+            catch { }
+            why = "读不到 nvidia-smi 的 CUDA 版本 → 默认 cu128（驱动 R570+ 可用）";
+            return "tela-windows-x86_64-cu128.zip";
+        }
+
+        static string FindNvidiaSmi()
+        {
+            try
+            {
+                string p = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                    "NVIDIA Corporation", "NVSMI", "nvidia-smi.exe");
+                if (File.Exists(p)) return p;
+                string sys = Path.Combine(Environment.SystemDirectory, "nvidia-smi.exe");
+                if (File.Exists(sys)) return sys;
+                // 再找 PATH
+                foreach (string dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
+                {
+                    if (dir.Trim().Length == 0) continue;
+                    try
+                    {
+                        string f = Path.Combine(dir.Trim(), "nvidia-smi.exe");
+                        if (File.Exists(f)) return f;
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return "";
+        }
 
         // 模型清单：文件名、下载地址、目标子目录、字节数
         class Item
@@ -58,6 +120,10 @@ namespace TelaStudio
             new Item { File = "pi_h3_1_5_4step_dwd_adapter_int8_convrot.safetensors", Sub = "loras",
                 Url = "https://hf-mirror.net/Lakonik/pi-H3/resolve/main/pi_h3_1_5_4step_dwd_adapter_int8_convrot.safetensors",
                 Size = 2192176240 },
+            // ControlNet-Union（H3 Fun 专用，0.5.20 的 --controlnet 用它）
+            new Item { File = "MiniMax-H3-Fun-Controlnet-Union.safetensors", Sub = "model_patches",
+                Url = "https://hf-mirror.net/alibaba-pai/MiniMax-H3-Fun-Controlnet-Union/resolve/main/MiniMax-H3-Fun-Controlnet-Union.safetensors",
+                Size = 6806843904 },
         };
 
         public ModelDownloadForm()
@@ -91,7 +157,7 @@ namespace TelaStudio
             Controls.Add(btnPickDir);
 
             btnTela = new Button();
-            btnTela.Text = "① 下载 tela 程序（约 595 MB）";
+            btnTela.Text = "① 下载 tela 程序（自动选 cu128 / cu134）";
             btnTela.SetBounds(12, 70, 360, 34);
             btnTela.Click += delegate { StartTela(); };
             Controls.Add(btnTela);
@@ -103,28 +169,35 @@ namespace TelaStudio
             Controls.Add(btnModels);
 
             btnExtra = new Button();
-            btnExtra.Text = "\u2462 \u4e0b\u8f7d\u6269\u5c55\u6a21\u578b\uff08Viggle \u89d2\u8272\u4e92\u6362/\u89c6\u9891\u526a\u8f91 + pi-H3 DWD\uff0c\u7ea6 44 GB\uff09";
-            btnExtra.SetBounds(12, 110, 736, 30);
+            btnExtra.Text = "\u2462 \u4e0b\u8f7d\u6269\u5c55\u6a21\u578b\uff08Viggle \u89d2\u8272\u4e92\u6362/\u89c6\u9891\u526a\u8f91 + pi-H3 DWD + ControlNet-Union\uff0c\u7ea6 50 GB\uff09";
+            btnExtra.SetBounds(12, 104, 736, 30);
             btnExtra.Click += delegate { StartExtra(); };
             Controls.Add(btnExtra);
 
+            // 只下 ControlNet（6.3 GB）：不想为控制网拖 44 GB 的 Viggle 时用这个
+            btnControl = new Button();
+            btnControl.Text = "③ 只下 ControlNet-Union（H3 Fun 控制网，6.3 GB）";
+            btnControl.SetBounds(12, 140, 736, 28);
+            btnControl.Click += delegate { StartControlNet(); };
+            Controls.Add(btnControl);
+
             bar = new ProgressBar();
-            bar.SetBounds(12, 150, 736, 22);
+            bar.SetBounds(12, 176, 736, 22);
             Controls.Add(bar);
 
             lblFile = new Label();
-            lblFile.SetBounds(12, 176, 736, 20);
+            lblFile.SetBounds(12, 202, 736, 20);
             lblFile.Text = "就绪";
             Controls.Add(lblFile);
 
             lblStatus = new Label();
-            lblStatus.SetBounds(12, 198, 736, 20);
+            lblStatus.SetBounds(12, 224, 736, 20);
             lblStatus.ForeColor = Color.Gray;
             lblStatus.Text = "提示：如果你装了 ComfyUI，text_encoders 和 video VAE 可以不用下，用目录联接复用就行（README 有命令）。";
             Controls.Add(lblStatus);
 
             txtLog = new RichTextBox();
-            txtLog.SetBounds(12, 222, 736, 220);
+            txtLog.SetBounds(12, 248, 736, 194);
             txtLog.ReadOnly = true;
             txtLog.BackColor = Color.FromArgb(18, 24, 26);
             txtLog.ForeColor = Color.FromArgb(210, 235, 235);
@@ -165,6 +238,7 @@ namespace TelaStudio
             btnTela.Enabled = !on;
             btnModels.Enabled = !on;
             btnExtra.Enabled = !on;
+            if (btnControl != null) btnControl.Enabled = !on;
             btnClose.Text = on ? "取消" : "关闭";
         }
 
@@ -181,9 +255,13 @@ namespace TelaStudio
                 try
                 {
                     Directory.CreateDirectory(root);
-                    string zip = Path.Combine(root, TelaZipName);
-                    Log("下载 tela：" + TelaZipUrl);
-                    Download(TelaZipUrl, zip, 0);
+                    string why;
+                    string asset = ChooseTelaAsset(out why);
+                    string url = TelaRepo + asset;
+                    string zip = Path.Combine(root, asset);
+                    Log("选择：" + why + "（" + asset + "）");
+                    Log("下载 tela：" + url);
+                    Download(url, zip, 0);
                     Log("解压到 " + root);
                     string telaDir = Path.Combine(root, "tela");
                     try { if (Directory.Exists(telaDir)) Directory.Delete(telaDir, true); } catch { }
@@ -277,6 +355,41 @@ namespace TelaStudio
                         done += it.Size;
                     }
                     Log("扩展模型全部完成");
+                }
+                catch (Exception ex) { Log("失败：" + ex.Message); }
+                finally { Busy(false); SetBar(0); SetFileText("就绪"); }
+            });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
+        // ---------------- 只下 ControlNet-Union ----------------
+
+        void StartControlNet()
+        {
+            if (worker != null && worker.IsAlive) return;
+            cancel = false;
+            Busy(true);
+            string root = txtDir.Text.Trim();
+            worker = new Thread(delegate ()
+            {
+                try
+                {
+                    Item it = null;
+                    foreach (Item x in extras)
+                        if (x.File.IndexOf("controlnet", StringComparison.OrdinalIgnoreCase) >= 0) { it = x; break; }
+                    if (it == null) { Log("清单里没有 ControlNet 条目"); return; }
+                    string md = Path.Combine(root, "models");
+                    string dst = Path.Combine(md, it.Sub, it.File);
+                    if (File.Exists(dst) && new FileInfo(dst).Length == it.Size)
+                    {
+                        Log("ControlNet 已经在了：" + dst);
+                        return;
+                    }
+                    Log("下载 " + it.File + "（约 6.3 GB）→ models\\" + it.Sub);
+                    Log("国内镜像走 hf-mirror；ModelScope 备用：https://www.modelscope.cn/models/PAI/MiniMax-H3-Fun-Controlnet-Union");
+                    Download(it.Url, dst, 0, it.Size);
+                    Log("完成：" + dst);
                 }
                 catch (Exception ex) { Log("失败：" + ex.Message); }
                 finally { Busy(false); SetBar(0); SetFileText("就绪"); }

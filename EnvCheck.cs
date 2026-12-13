@@ -338,15 +338,22 @@ namespace TelaStudio
             LocalFacts lf = new LocalFacts();
             lf.TelaExeExists = !string.IsNullOrEmpty(telaExe) && File.Exists(telaExe);
 
-            // tela 包自带的运行文件
-            string[] need = new string[] { "tela.dll", "h3.dll", "cudart64_12.dll", "cublasLt64_12.dll" };
+            // tela 包自带的运行文件。
+            // 0.5.20 起命名空间 h3 → tela（可能不再带 h3.dll，改为 tela.dll），
+            // 且 Windows 分 cu128/cu134 两种包，CUDA 运行时是 _12 或 _13，不能写死。
+            string[] need = new string[] { "tela.dll|h3.dll", "cudart64_12.dll|cudart64_13.dll", "cublasLt64_12.dll|cublasLt64_13.dll" };
             if (lf.TelaExeExists)
             {
                 string dir = Path.GetDirectoryName(telaExe);
-                foreach (string n in need)
+                foreach (string group in need)
                 {
-                    try { if (!File.Exists(Path.Combine(dir, n))) lf.MissingDlls.Add(n); }
-                    catch { lf.MissingDlls.Add(n); }
+                    bool ok = false;
+                    foreach (string n in group.Split('|'))
+                    {
+                        try { if (File.Exists(Path.Combine(dir, n))) { ok = true; break; } }
+                        catch { }
+                    }
+                    if (!ok) lf.MissingDlls.Add(group.Replace("|", " 或 "));
                 }
             }
 
@@ -432,7 +439,9 @@ namespace TelaStudio
                 r.Items.Add(new EnvItem("tela 运行文件", EnvState.Ok, "tela.dll / h3.dll / cudart / cublasLt 齐全", EnvFix.None));
             else
                 r.Items.Add(new EnvItem("tela 运行文件", EnvState.Fail,
-                    "缺 " + string.Join("、", lf.MissingDlls.ToArray()) + "，tela 包解压不完整，重新下载 tela", EnvFix.Tela));
+                    "缺 " + string.Join("、", lf.MissingDlls.ToArray()) + "。"
+                    + "要么包没解压完整，要么下错了 CUDA 分支（cu128 用 _12 的 DLL、cu134 用 _13 的 DLL）："
+                    + "重新下载对应分支的 tela 包", EnvFix.Tela));
 
             // 3. tela 能否启动
             if (lf.RanDoctor)
@@ -444,9 +453,14 @@ namespace TelaStudio
             // 3b. tela 版本（0.4.24 才有 /v1 接口：真进度条、参考缓存、静帧 b64）
             if (lf.TelaVersion.Length > 0)
             {
-                if (Core.VersionAtLeast(lf.TelaVersion, "0.4.24"))
+                if (Core.VersionAtLeast(lf.TelaVersion, AppInfo.EngineMin))
                     r.Items.Add(new EnvItem("tela 版本", EnvState.Ok,
-                        lf.TelaVersion + "（/v1 接口：真进度条、参考缓存可用）", EnvFix.None));
+                        lf.TelaVersion + "（本工具按 " + AppInfo.EngineMin + " 适配：省内存/放大/ControlNet 全支持）", EnvFix.None));
+                else if (Core.VersionAtLeast(lf.TelaVersion, "0.4.24"))
+                    r.Items.Add(new EnvItem("tela 版本", EnvState.Warn,
+                        lf.TelaVersion + "：基础出片正常，但没有 " + AppInfo.EngineMin
+                        + " 的省内存（Plato Key/GPU 节流）、放大、ControlNet；"
+                        + "对应项目在界面上会自动置灰。要全功能用「下载…」→① 装最新版", EnvFix.Tela));
                 else
                     r.Items.Add(new EnvItem("tela 版本", EnvState.Warn,
                         lf.TelaVersion + "：旧内核，没有 /v1 接口和 FaceFix/RefMod/分镜等新功能（本工具会自动退回旧接口）；" +
@@ -462,7 +476,7 @@ namespace TelaStudio
                 // 没装 tela 就说驱动有问题，是瞎猜——只报事实
                 r.Items.Add(new EnvItem("显卡 / 驱动", EnvState.Unknown,
                     (lf.GpuName.Length > 0 ? "检测到 " + lf.GpuName : "还没法判断") +
-                    "；装好 tela 程序后再确认驱动够不够新（要支持 CUDA 12.8）", EnvFix.None));
+                    "；装好 tela 程序后再确认驱动够不够新（cu128 要 CUDA 12.8 / R570+，cu134 要 CUDA 13.0 / R580+）", EnvFix.None));
                 r.Items.Add(new EnvItem("CUDA 运行时", EnvState.Unknown, "装好 tela 程序再检测（tela 包自带运行时）", EnvFix.None));
             }
             else if (gpu != null)
@@ -485,7 +499,7 @@ namespace TelaStudio
                 else
                     r.Items.Add(new EnvItem("显卡 / 驱动", EnvState.Fail,
                         (nm.Length > 0 ? nm + "：" : "") + "tela 报的支持状态是 " + (support.Length > 0 ? support : "unknown") +
-                        "；要支持 CUDA 12.8 的 NVIDIA 驱动（R570 以上），可以用「驱动下载页」更新", EnvFix.Driver));
+                        "；要 NVIDIA 驱动 R570+（cu128 / CUDA 12.8）或 R580+（cu134 / CUDA 13.0），可以用「驱动下载页」更新", EnvFix.Driver));
 
                 // 5. CUDA 运行时
                 if (rt > 0)
@@ -742,6 +756,81 @@ namespace TelaStudio
                 File.WriteAllText(SettingsPath, Core.ToJson(o), new UTF8Encoding(false));
             }
             catch { }
+        }
+
+        /// <summary>ffprobe.exe：优先跟 ffmpeg 放一起，其次按 PATH 找。找不到返回空串。</summary>
+        public static string FindFfprobe()
+        {
+            try
+            {
+                string ff = FindFfmpeg();
+                if (ff.Length > 0)
+                {
+                    string p = Path.Combine(Path.GetDirectoryName(ff), "ffprobe.exe");
+                    if (File.Exists(p)) return p;
+                }
+            }
+            catch { }
+            try
+            {
+                foreach (string d in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
+                {
+                    string t = d.Trim();
+                    if (t.Length == 0) continue;
+                    try
+                    {
+                        string p = Path.Combine(t, "ffprobe.exe");
+                        if (File.Exists(p)) return p;
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        /// <summary>数视频有多少帧 + 时长（秒）。读不到返回 0，不抛异常。</summary>
+        public static int VideoFrameCount(string video, out double seconds)
+        {
+            seconds = 0;
+            string probe = FindFfprobe();
+            if (probe.Length == 0 || string.IsNullOrEmpty(video) || !File.Exists(video)) return 0;
+            int frames = 0;
+            try
+            {
+                ProcessStartInfo si = new ProcessStartInfo(probe,
+                    "-v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames -of csv=p=0 \"" + video + "\"");
+                si.UseShellExecute = false;
+                si.CreateNoWindow = true;
+                si.RedirectStandardOutput = true;
+                si.RedirectStandardError = true;
+                using (Process p = Process.Start(si))
+                {
+                    string line = p.StandardOutput.ReadLine();
+                    p.WaitForExit(30000);
+                    if (line != null) int.TryParse(line.Trim().Trim(','), out frames);
+                }
+            }
+            catch { }
+            try
+            {
+                ProcessStartInfo si = new ProcessStartInfo(probe,
+                    "-v error -show_entries format=duration -of csv=p=0 \"" + video + "\"");
+                si.UseShellExecute = false;
+                si.CreateNoWindow = true;
+                si.RedirectStandardOutput = true;
+                si.RedirectStandardError = true;
+                using (Process p = Process.Start(si))
+                {
+                    string line = p.StandardOutput.ReadLine();
+                    p.WaitForExit(30000);
+                    double d;
+                    if (line != null && double.TryParse(line.Trim(), System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out d)) seconds = d;
+                }
+            }
+            catch { }
+            return frames;
         }
 
         /// <summary>找 ffmpeg.exe 全路径；找不到返回空串。</summary>
