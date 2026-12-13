@@ -1802,7 +1802,7 @@ namespace TelaStudio
             sb.Append(@"{\colortbl;\red240\green248\blue248;\red90\green180\blue255;\red150\green220\blue220;\red170\green200\blue200;}");
             sb.Append(@"\viewkind4\uc1\pard\f0\fs" + fsT + " ");
             sb.Append(@"\b\fs" + fsB + @"\cf1 大圣Ai学习基地\b0\fs" + fsT + @"\cf3  · 大圣Ai自习室\cf0\par ");
-            AddAdLinkLine(sb, "大圣Ai-BLOG：", "https://dashengai.pages.dev/", fs, sls);
+            AddAdLinkLine(sb, "大圣Ai-BLOG：", "https://dashengai.net/", fs, sls);
             AddAdLinkLine(sb, "油管频道：", "https://youtu.be/p0uEXwDDAeI", fs, sls);
             AddAdLinkLine(sb, "UP主B站：", "https://space.bilibili.com/2083795366", fs, sls);
             AddAdLinkLine(sb, "电报Telegram：", "https://t.me/xiaozcomfyui", fs, sls);
@@ -1826,7 +1826,7 @@ namespace TelaStudio
             }
             catch
             {
-                try { txtLog.Text = "大圣Ai自习室　https://dashengai.pages.dev/"; } catch { }
+                try { txtLog.Text = "大圣Ai自习室　https://dashengai.net/"; } catch { }
             }
         }
 

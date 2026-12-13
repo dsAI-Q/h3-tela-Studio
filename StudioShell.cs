@@ -198,7 +198,7 @@ namespace TelaStudio
             ads.Add(new AdItem { Label = "腾讯文档\n团队空间", Mono = "QQ", Ring = Color.FromArgb(90, 200, 255),
                 Url = "https://docs.qq.com/doc/DSk1wV1pzRFpqYVNB?no_promotion=1&is_blank_or_template=blank" });
             ads.Add(new AdItem { Label = "大圣Ai\n播客", Mono = "播", Ring = Color.FromArgb(180, 140, 255),
-                Url = "https://dashengai.pages.dev/" });
+                Url = "https://dashengai.net/" });
 
             // 整列由面板自己画：不再给每个圆钮一个子控件，圆外就不会出现方形底
             adPanel.Paint += AdPanelPaint;
