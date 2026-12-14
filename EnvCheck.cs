@@ -375,20 +375,33 @@ namespace TelaStudio
             try
             {
                 string dm = Path.Combine(modelsDir, "diffusion_models");
-                if (Directory.Exists(dm)) lf.CheckpointCount = Directory.GetFiles(dm, "*.safetensors").Length;
+                if (Directory.Exists(dm))
+                {
+                    // 几 MB 的下载残包不算权重（和 ModelDirScore 同一个口径），否则空壳目录也报“有模型”
+                    int ck = 0;
+                    foreach (string f in Directory.GetFiles(dm, "*.safetensors"))
+                    {
+                        try { if (new FileInfo(f).Length >= 16L * 1024 * 1024) ck++; } catch { }
+                    }
+                    lf.CheckpointCount = ck;
+                }
                 string te = Path.Combine(modelsDir, "text_encoders");
                 if (Directory.Exists(te))
                     foreach (string f in Directory.GetFiles(te, "*.safetensors"))
-                        if (new FileInfo(f).Length > 1024 * 1024) lf.TextEncoder = true;
+                    {
+                        try { if (new FileInfo(f).Length >= 16L * 1024 * 1024) lf.TextEncoder = true; } catch { }
+                    }
                 string vd = Path.Combine(modelsDir, "vae");
                 if (Directory.Exists(vd))
                 {
                     foreach (string f in Directory.GetFiles(vd, "*.safetensors"))
                     {
                         string n = Path.GetFileName(f).ToLowerInvariant();
-                        if (n.IndexOf("audio") >= 0) lf.AudioVae = true;
-                        else if (n.IndexOf("image") >= 0) lf.ImageVae = true;
-                        else lf.VideoVae = true;
+                        // 必须按用途认名字：以前其它用途的 vae（flux / relayvsr / ema_vae）都掉进 else
+                        // 被当成「视频 VAE 已就位」，真缺主视频 VAE 时也报正常
+                        if (n.IndexOf("audio_vae") >= 0 || n.IndexOf("audio") >= 0) lf.AudioVae = true;
+                        else if (n.IndexOf("image_vae") >= 0) lf.ImageVae = true;
+                        else if (n.IndexOf("video_vae") >= 0) lf.VideoVae = true;
                     }
                 }
             }
@@ -833,6 +846,80 @@ namespace TelaStudio
             return frames;
         }
 
+        /// <summary>手机竖拍视频常是横着编码 + 旋转元数据（90/270）：显示宽高必须对调。</summary>
+        public static void ApplyVideoRotation(int rotation, ref int w, ref int h)
+        {
+            int r = Math.Abs(rotation) % 360;
+            if (r == 90 || r == 270)
+            {
+                int t = w; w = h; h = t;
+            }
+        }
+
+        static string RunFfprobe(string probe, string args)
+        {
+            try
+            {
+                ProcessStartInfo si = new ProcessStartInfo(probe, args);
+                si.UseShellExecute = false;
+                si.CreateNoWindow = true;
+                si.RedirectStandardOutput = true;
+                si.RedirectStandardError = true;
+                using (Process p = Process.Start(si))
+                {
+                    string outp = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(30000);
+                    return outp ?? "";
+                }
+            }
+            catch { return ""; }
+        }
+
+        /// <summary>读视频显示分辨率（宽, 高，已按旋转元数据校正）。读不到返回 false，不抛异常。</summary>
+        public static bool VideoSize(string video, out int w, out int h)
+        {
+            w = 0; h = 0;
+            string probe = FindFfprobe();
+            if (probe.Length == 0 || string.IsNullOrEmpty(video) || !File.Exists(video)) return false;
+            int rotation = 0;
+            bool hasSideRotation = false;
+            // 新版 ffprobe：同时拿宽高和旋转元数据（side_data 的 rotation 或旧式 tags.rotate）
+            string txt = RunFfprobe(probe,
+                "-v error -select_streams v:0 -show_entries stream=width,height:stream_tags=rotate:stream_side_data=rotation -of default=nw=1 \""
+                + video + "\"");
+            if (txt.Length > 0)
+            {
+                foreach (string raw in txt.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string line = raw.Trim();
+                    int eq = line.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = line.Substring(0, eq).Trim().ToLowerInvariant();
+                    string v = line.Substring(eq + 1).Trim();
+                    if (k == "width") int.TryParse(v, out w);
+                    else if (k == "height") int.TryParse(v, out h);
+                    else if (k == "rotation") { if (int.TryParse(v, out rotation)) hasSideRotation = true; }
+                    else if (k == "rotate" && !hasSideRotation) int.TryParse(v, out rotation);
+                }
+            }
+            if (w <= 0 || h <= 0)
+            {
+                // 老 ffprobe 不认 stream_side_data 时退回原来的宽高读取
+                string line = RunFfprobe(probe,
+                    "-v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x \"" + video + "\"");
+                int nl = line.IndexOf('\n');
+                if (nl >= 0) line = line.Substring(0, nl);
+                string[] ab = line.Trim().Trim(',').Split('x');
+                if (ab.Length >= 2)
+                {
+                    int.TryParse(ab[0], out w);
+                    int.TryParse(ab[1], out h);
+                }
+            }
+            if (w > 0 && h > 0) ApplyVideoRotation(rotation, ref w, ref h);
+            return w > 0 && h > 0;
+        }
+
         /// <summary>找 ffmpeg.exe 全路径；找不到返回空串。</summary>
         public static string FindFfmpeg()
         {
@@ -1151,19 +1238,17 @@ namespace TelaStudio
             string dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
-            long existing = File.Exists(path) ? new FileInfo(path).Length : 0;
-            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
-            req.UserAgent = "tela-Studio/" + AppInfo.Version;
-            req.Timeout = 60000;
-            req.ReadWriteTimeout = 60000;
-            req.Proxy = null;
-            if (existing > 0) req.AddRange((int)Math.Min(existing, int.MaxValue));
-
-            using (WebResponse resp = req.GetResponse())
+            // 用 .part 续传；服务器回 200（不认 Range）时从头写，不能往后 Append 把文件拼坏
+            string part = path + ".part";
+            long have = File.Exists(part) ? new FileInfo(part).Length : 0;
+            using (WebResponse resp = EnvCheck.OpenUrl(url, have, 60000))
             {
-                long total = existing + resp.ContentLength;
+                HttpWebResponse hr = resp as HttpWebResponse;
+                bool resume = have > 0 && (hr == null || hr.StatusCode == HttpStatusCode.PartialContent);
+                long startAt = resume ? have : 0;
+                long total = startAt + resp.ContentLength;
                 using (Stream s = resp.GetResponseStream())
-                using (FileStream fs = new FileStream(path, FileMode.Append, FileAccess.Write))
+                using (FileStream fs = new FileStream(part, resume ? FileMode.Append : FileMode.Create, FileAccess.Write))
                 {
                     byte[] buf = new byte[1 << 20];
                     long got = 0;
@@ -1174,10 +1259,14 @@ namespace TelaStudio
                         fs.Write(buf, 0, n);
                         got += n;
                         if (pct != null && total > 0)
-                            pct((int)(100L * (existing + got) / total));
+                            pct((int)(100L * (startAt + got) / total));
                     }
+                    if (resp.ContentLength > 0 && got < resp.ContentLength)
+                        throw new IOException("下载不完整：" + (got / 1024 / 1024) + " / " + (resp.ContentLength / 1024 / 1024) + " MB");
                 }
             }
+            if (File.Exists(path)) File.Delete(path);
+            File.Move(part, path);
         }
 
         /// <summary>跑一个程序读第一行输出（用于验证 ffmpeg 装好没）。</summary>
