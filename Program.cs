@@ -70,6 +70,14 @@ namespace TelaStudio
                 Environment.Exit(rc);
             }
 
+            // --plato-check [--models 目录]：体检小编码器和 Plato Key（维度、schema、能不能配对）
+            if (args.Length > 0 && args[0] == "--plato-check")
+            {
+                if (!AttachConsole(-1)) AllocConsole();
+                FixConsoleEncoding();
+                Environment.Exit(PlatoKeyCheck(Arg(args, "--models", AppInfo.DefaultModels), Arg(args, "--out", "")));
+            }
+
             // --env：命令行出环境报告（排查问题、贴给作者看）
             if (args.Length > 0 && args[0] == "--env")
             {
@@ -170,6 +178,14 @@ namespace TelaStudio
                 }
                 if (Arg(args, "--dump-layout", "") == "1")
                 {
+                    string dsz = Arg(args, "--size", "");
+                    if (dsz.Length > 0)
+                    {
+                        string[] ab = dsz.ToLower().Split('x');
+                        int dw, dh;
+                        if (ab.Length == 2 && int.TryParse(ab[0], out dw) && int.TryParse(ab[1], out dh))
+                            form.SetClientSizeForTest(dw, dh);
+                    }
                     form.Show();
                     System.Windows.Forms.Application.DoEvents();
                     System.Threading.Thread.Sleep(600);
@@ -181,6 +197,37 @@ namespace TelaStudio
                         Dump(c, sb, 0);
                     System.IO.File.WriteAllText(@"E:\h3-tela\build\layout.txt", sb.ToString(), new System.Text.UTF8Encoding(false));
                     form.Close();
+                    return;
+                }
+                // 开发用：--shot-plato 文件.png [--models 目录] → 截图「Plato Key 管理」对话框后退出
+                string shotPk = Arg(args, "--shot-plato", "");
+                if (shotPk.Length > 0)
+                {
+                    string pmd = Arg(args, "--models", AppInfo.DefaultModels);
+                    using (PlatoKeyForm dlg = new PlatoKeyForm(pmd, "", ""))
+                    {
+                        dlg.Show();
+                        System.Windows.Forms.Application.DoEvents();
+                        System.Threading.Thread.Sleep(700);
+                        System.Windows.Forms.Application.DoEvents();
+                        SaveShot(dlg, shotPk);
+                        dlg.Close();
+                    }
+                    return;
+                }
+                // 开发用：--shot-download 文件.png → 截图「下载」对话框后退出
+                string shotDl = Arg(args, "--shot-download", "");
+                if (shotDl.Length > 0)
+                {
+                    using (ModelDownloadForm dlg = new ModelDownloadForm())
+                    {
+                        dlg.Show();
+                        System.Windows.Forms.Application.DoEvents();
+                        System.Threading.Thread.Sleep(500);
+                        System.Windows.Forms.Application.DoEvents();
+                        SaveShot(dlg, shotDl);
+                        dlg.Close();
+                    }
                     return;
                 }
                 // 开发用：--shot 文件.png → 显示窗口、等布局稳定、截图后自己退出（不用外部截图工具）
@@ -195,10 +242,46 @@ namespace TelaStudio
                         if (ab.Length == 2 && int.TryParse(ab[0], out sw) && int.TryParse(ab[1], out sh))
                             form.SetClientSizeForTest(sw, sh);
                     }
+                    // --mp：测试用，设百万像素（验证"= W×H · MP"这行排版）
+                    string mpOpt = Arg(args, "--mp", "");
+                    if (mpOpt.Length > 0)
+                    {
+                        double mv;
+                        if (double.TryParse(mpOpt, System.Globalization.NumberStyles.Float,
+                            System.Globalization.CultureInfo.InvariantCulture, out mv))
+                            form.SetMpForTest(mv);
+                    }
                     form.Show();
                     System.Windows.Forms.Application.DoEvents();
                     System.Threading.Thread.Sleep(900);
                     System.Windows.Forms.Application.DoEvents();
+                    // --focus-prompt 1 [--prompt 文本]：把焦点放进提示词框（验证聚焦描边不遮字）
+                    if (Arg(args, "--focus-prompt", "") == "1")
+                    {
+                        string fpText = Arg(args, "--prompt", "");
+                        if (fpText.Length > 0) form.SetPromptForTest(fpText);
+                        form.FocusPromptForTest();
+                        System.Windows.Forms.Application.DoEvents();
+                        System.Threading.Thread.Sleep(250);
+                        System.Windows.Forms.Application.DoEvents();
+                    }
+                    // --resizes：连续改多次尺寸，模拟用户拖窗口（验证布局不会错位/漏控件）
+                    string rz = Arg(args, "--resizes", "");
+                    if (rz.Length > 0)
+                    {
+                        foreach (string one in rz.Split(','))
+                        {
+                            string[] abr = one.Trim().ToLower().Split('x');
+                            int rw, rh;
+                            if (abr.Length == 2 && int.TryParse(abr[0], out rw) && int.TryParse(abr[1], out rh))
+                            {
+                                form.SetClientSizeForTest(rw, rh);
+                                System.Windows.Forms.Application.DoEvents();
+                                System.Threading.Thread.Sleep(120);
+                                System.Windows.Forms.Application.DoEvents();
+                            }
+                        }
+                    }
                     // --size2：显示之后再改一次尺寸，验证「拖动窗口时」的重排
                     string sz2 = Arg(args, "--size2", "");
                     if (sz2.Length > 0)
@@ -219,6 +302,89 @@ namespace TelaStudio
                 }
                 Application.Run(form);
             }
+        }
+
+        /// <summary>Plato Key 体检：编码器隐藏维度、key 的 schema/维度、配对能不能过。返回退出码。</summary>
+        static int PlatoKeyCheck(string models, string outPath)
+        {
+            System.Collections.Generic.List<string> L = new System.Collections.Generic.List<string>();
+            L.Add("模型目录：" + models);
+            int target = PlatoKey.H3TargetHidden(models);
+            L.Add("H3 目标隐藏维度：" + target + "（本地有 32B 编码器就读它的，否则用默认 5120）");
+
+            System.Collections.Generic.List<EncoderInfo> encs = PlatoKey.ListEncoders(models);
+            L.Add("小编码器 " + encs.Count + " 个：");
+            foreach (EncoderInfo e in encs)
+                L.Add("  " + e.Name + "　隐藏维度 "
+                    + (e.Hidden > 0 ? e.Hidden.ToString() : "读不到") + (e.Is32B ? "（32B，目标）" : "")
+                    + "　视觉塔 " + (PlatoKey.HasVisionTower(e.Path) ? "有" : "无")
+                    + "　embed " + (PlatoKey.EmbedDtype(e.Path).Length > 0 ? PlatoKey.EmbedDtype(e.Path) : "?"));
+
+            string dir = System.IO.Path.Combine(models ?? "", "plato_keys");
+            string[] files = System.IO.Directory.Exists(dir)
+                ? System.IO.Directory.GetFiles(dir, "*.safetensors") : new string[0];
+            L.Add("Plato Key " + files.Length + " 个（" + dir + "）：");
+            int bad = 0;
+            foreach (string f in files)
+            {
+                PlatoKeyProbe p = PlatoKey.Probe(f);
+                L.Add("  " + p.FileName + "　" + p.SizeText + "　"
+                    + (p.Schema.Length > 0 ? p.Schema : "认不出") + "　" + p.DimText
+                    + (p.HasVision ? "　有 vision" : "　无 vision"));
+                foreach (string e in p.Errors) { L.Add("    ✗ " + e); bad++; }
+                foreach (string w in p.Warnings) L.Add("    ! " + w);
+                if (!p.Ok) continue;
+                System.Collections.Generic.List<EncoderInfo> hit = PlatoKey.MatchingEncoders(encs, p.SourceDim);
+                if (hit.Count == 0)
+                {
+                    L.Add("    ✗ 没有 " + p.SourceDim + " 维的小编码器，用不了");
+                    bad++;
+                    continue;
+                }
+                System.Collections.Generic.List<string> names = new System.Collections.Generic.List<string>();
+                System.Collections.Generic.List<EncoderInfo> usable = new System.Collections.Generic.List<EncoderInfo>();
+                foreach (EncoderInfo e in hit)
+                {
+                    string nm = e.Name;
+                    bool embedOk = PlatoKey.EmbedProblem(e.Path).Length == 0;
+                    bool visionOk = PlatoKey.HasVisionTower(e.Path);
+                    if (!embedOk) nm += "（embed 量化，tela 不收）";
+                    else if (!visionOk) nm += "（无视觉塔，不能带参考图）";
+                    names.Add(nm);
+                    if (embedOk && visionOk) usable.Add(e);
+                }
+                if (usable.Count == 0)
+                {
+                    L.Add("    ✗ 维度能对上，但没有 tela 能用的编码器：" + string.Join("、", names.ToArray()));
+                    bad++;
+                    continue;
+                }
+                string problem = PlatoKey.CheckPair(models, usable[0].Path, f);
+                if (problem.Length == 0)
+                    L.Add("    → 可配 " + string.Join("、", names.ToArray()) + "，配对通过");
+                else
+                {
+                    L.Add("    ✗ 可配 " + string.Join("、", names.ToArray()) + "，但 "
+                        + problem.Replace("\r\n", " ").Trim());
+                    bad++;
+                }
+            }
+            L.Add(bad == 0 ? "结论：没问题" : "结论：有 " + bad + " 处问题");
+
+            foreach (string s in L) Console.WriteLine(s);
+            // 控制台被重定向/新建时抓不到输出，所以给文件也写一份
+            if (!string.IsNullOrEmpty(outPath))
+            {
+                try
+                {
+                    System.IO.File.WriteAllText(outPath, string.Join(Environment.NewLine, L.ToArray()) + Environment.NewLine,
+                        new System.Text.UTF8Encoding(false));
+                    Console.WriteLine("（报告已写入 " + outPath + "）");
+                }
+                catch (Exception ex) { Console.WriteLine("写报告失败：" + ex.Message); }
+            }
+            Console.Out.Flush();
+            return bad == 0 ? 0 : 1;
         }
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]
