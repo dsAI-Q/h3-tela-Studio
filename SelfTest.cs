@@ -346,6 +346,188 @@ namespace TelaStudio
             Check(EnvCheck.Probe(@"E:\nope\tela.exe", "", out praw, out perr) == null, "tela 不存在时 Probe 返回空");
             Check(perr.Length > 0, "tela 不存在时给出原因");
 
+            // ---------- Plato Key：头部解析 / schema / 维度配对 ----------
+            string pkDir = Path.Combine(Path.GetTempPath(), "tela_selftest_pk_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(pkDir);
+            try
+            {
+                string keyOk = Path.Combine(pkDir, "k_ok.safetensors");
+                MakeSafetensors(keyOk,
+                    "{\"weight\":{\"dtype\":\"F32\",\"shape\":[5120,2560],\"data_offsets\":[0,0]},"
+                    + "\"mu_x\":{\"dtype\":\"F32\",\"shape\":[2560],\"data_offsets\":[0,0]},"
+                    + "\"mu_y\":{\"dtype\":\"F32\",\"shape\":[5120],\"data_offsets\":[0,0]},"
+                    + "\"scale\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,0]},"
+                    + "\"weight_vision\":{\"dtype\":\"F32\",\"shape\":[5120,2560],\"data_offsets\":[0,0]},"
+                    + "\"mu_x_vision\":{\"dtype\":\"F32\",\"shape\":[2560],\"data_offsets\":[0,0]},"
+                    + "\"mu_y_vision\":{\"dtype\":\"F32\",\"shape\":[5120],\"data_offsets\":[0,0]}}");
+                PlatoKeyProbe pk = PlatoKey.Probe(keyOk);
+                Check(pk.Ok, "标准 Plato Key（weight/mu_x/mu_y）能通过自检");
+                Check(pk.SourceDim == 2560 && pk.TargetDim == 5120, "能读出 2560 → 5120");
+                Check(pk.HasVision && pk.HasScale, "能识别 vision 三件套和标量 scale");
+                Check(pk.Warnings.Count == 0, "官方方向 weight[目标×来源] 不报转置警告");
+
+                string keyTrans = Path.Combine(pkDir, "k_trans.safetensors");
+                MakeSafetensors(keyTrans,
+                    "{\"weight\":{\"dtype\":\"F32\",\"shape\":[2560,5120],\"data_offsets\":[0,0]},"
+                    + "\"mu_x\":{\"dtype\":\"F32\",\"shape\":[2560],\"data_offsets\":[0,0]},"
+                    + "\"mu_y\":{\"dtype\":\"F32\",\"shape\":[5120],\"data_offsets\":[0,0]}}");
+                PlatoKeyProbe pkt = PlatoKey.Probe(keyTrans);
+                Check(pkt.Ok && pkt.Warnings.Count > 0 && pkt.Warnings[0].IndexOf("来源×目标") >= 0,
+                    "反方向 weight[来源×目标] 给警告但不拦");
+
+                string keyR = Path.Combine(pkDir, "k_r.safetensors");
+                MakeSafetensors(keyR,
+                    "{\"R\":{\"dtype\":\"BF16\",\"shape\":[5120,4096],\"data_offsets\":[0,0]},"
+                    + "\"donor_mean\":{\"dtype\":\"BF16\",\"shape\":[4096],\"data_offsets\":[0,0]},"
+                    + "\"target_mean\":{\"dtype\":\"BF16\",\"shape\":[5120],\"data_offsets\":[0,0]}}");
+                PlatoKeyProbe pkr = PlatoKey.Probe(keyR);
+                Check(pkr.Ok && pkr.Schema.IndexOf("donor_mean") >= 0, "R / donor_mean / target_mean 写法也能认");
+                Check(!pkr.HasVision, "没有 vision 张量的 key 标记为无 vision");
+                Check(pkr.SourceDim == 4096, "R 写法也能读出 4096");
+
+                string keyBad = Path.Combine(pkDir, "k_bad.safetensors");
+                MakeSafetensors(keyBad,
+                    "{\"weight\":{\"dtype\":\"I8\",\"shape\":[2560,5120,1],\"data_offsets\":[0,0]},"
+                    + "\"mu_x\":{\"dtype\":\"F32\",\"shape\":[2560],\"data_offsets\":[0,0]},"
+                    + "\"mu_y\":{\"dtype\":\"F32\",\"shape\":[5120],\"data_offsets\":[0,0]}}");
+                PlatoKeyProbe pkb = PlatoKey.Probe(keyBad);
+                Check(!pkb.Ok, "3 维权重被判为不可用");
+                Check(pkb.Errors[0].IndexOf("必须是 2 维") >= 0, "3 维权重报出维度错误");
+
+                string keyInt = Path.Combine(pkDir, "k_int.safetensors");
+                MakeSafetensors(keyInt,
+                    "{\"weight\":{\"dtype\":\"I8\",\"shape\":[5120,2560],\"data_offsets\":[0,0]},"
+                    + "\"mu_x\":{\"dtype\":\"F32\",\"shape\":[2560],\"data_offsets\":[0,0]},"
+                    + "\"mu_y\":{\"dtype\":\"F32\",\"shape\":[5120],\"data_offsets\":[0,0]}}");
+                PlatoKeyProbe pki = PlatoKey.Probe(keyInt);
+                Check(!pki.Ok && pki.Errors[0].IndexOf("必须是浮点") >= 0, "整型权重报出 dtype 错误");
+
+                string keyNoSchema = Path.Combine(pkDir, "k_none.safetensors");
+                MakeSafetensors(keyNoSchema, "{\"foo\":{\"dtype\":\"F32\",\"shape\":[4],\"data_offsets\":[0,0]}}");
+                PlatoKeyProbe pkn = PlatoKey.Probe(keyNoSchema);
+                Check(!pkn.Ok && pkn.Errors[0].IndexOf("unsupported PlatoKey schema") >= 0,
+                    "不是 Plato Key 的文件给出 unsupported schema 提示");
+
+                string enc4b = Path.Combine(pkDir, "qwen3vl_4b.safetensors");
+                MakeSafetensors(enc4b,
+                    "{\"model.language_model.embed_tokens.weight\":{\"dtype\":\"I8\",\"shape\":[151936,2560],\"data_offsets\":[0,0]}}");
+                Check(PlatoKey.EncoderHidden(enc4b) == 2560, "能从编码器头里读出隐藏维度 2560");
+                Check(PlatoKey.EncoderHidden(keyOk) == 0, "key 文件当编码器读时返回 0，不误判");
+
+                string enc8b = Path.Combine(pkDir, "qwen3vl_8b.safetensors");
+                MakeSafetensors(enc8b,
+                    "{\"model.language_model.embed_tokens.weight\":{\"dtype\":\"I8\",\"shape\":[151936,4096],\"data_offsets\":[0,0]}}");
+
+                Check(PlatoKey.CheckPair(pkDir, enc4b, keyOk) == "", "2560 的 key + 2560 编码器配对通过");
+                Check(PlatoKey.CheckPair(pkDir, enc8b, keyOk).IndexOf("不配对") >= 0, "2560 的 key + 4096 编码器被判不配对");
+                Check(PlatoKey.CheckPair(pkDir, "", keyOk).IndexOf("必须配一个小编码器") >= 0, "只填 key 不填编码器被拦");
+                Check(PlatoKey.CheckPair(pkDir, enc4b, "").Length == 0, "不填 key 时不做配对检查");
+                Check(PlatoKey.CheckPair(pkDir, enc4b, keyBad).IndexOf("检查没过") >= 0, "有问题的 key 在开跑前被拦");
+
+                // 目标维度：本地放一个 4608 的假 32B 编码器，验证是从文件读而不是写死 5120
+                Check(PlatoKey.H3TargetHidden(pkDir) == 5120, "没有 32B 编码器时目标维度用 5120 兜底");
+                string pkModels = Path.Combine(pkDir, "models");
+                Directory.CreateDirectory(Path.Combine(pkModels, "text_encoders"));
+                MakeSafetensors(Path.Combine(pkModels, "text_encoders", "qwen3vl_32b_probe.safetensors"),
+                    "{\"model.embed_tokens.weight\":{\"dtype\":\"BF16\",\"shape\":[151936,4608],\"data_offsets\":[0,0]}}");
+                Check(PlatoKey.H3TargetHidden(pkModels) == 4608, "本地有 32B 编码器时从它读目标维度");
+
+                string keyT = Path.Combine(pkDir, "k_t4096.safetensors");
+                MakeSafetensors(keyT,
+                    "{\"weight\":{\"dtype\":\"F32\",\"shape\":[4096,2560],\"data_offsets\":[0,0]},"
+                    + "\"mu_x\":{\"dtype\":\"F32\",\"shape\":[2560],\"data_offsets\":[0,0]},"
+                    + "\"mu_y\":{\"dtype\":\"F32\",\"shape\":[4096],\"data_offsets\":[0,0]}}");
+                Check(PlatoKey.CheckPair(pkModels, enc4b, keyT).IndexOf("目标维度不对") >= 0,
+                    "目标维度和 32B 对不上时给出提示");
+
+                // 视觉塔检测：qwen_3_4b（纯文本，维度同为 2560）配 4B 的 key，带参考图时会报
+                // vision inputs provided but vision tower is not loaded
+                string encText = Path.Combine(pkDir, "qwen_3_4b.safetensors");
+                MakeSafetensors(encText,
+                    "{\"model.language_model.embed_tokens.weight\":{\"dtype\":\"I8\",\"shape\":[151936,2560],\"data_offsets\":[0,0]},"
+                    + "\"model.language_model.layers.0.mlp.down_proj.weight\":{\"dtype\":\"I8\",\"shape\":[2560,2560],\"data_offsets\":[0,0]}}");
+                string encVl = Path.Combine(pkDir, "qwen3vl_4b.safetensors");
+                MakeSafetensors(encVl,
+                    "{\"model.language_model.embed_tokens.weight\":{\"dtype\":\"I8\",\"shape\":[151936,2560],\"data_offsets\":[0,0]},"
+                    + "\"model.visual.blocks.0.attn.qkv.weight\":{\"dtype\":\"I8\",\"shape\":[3840,1280],\"data_offsets\":[0,0]}}");
+                Check(!PlatoKey.HasVisionTower(encText), "纯文本 qwen_3_4b 判为没有视觉塔");
+                Check(PlatoKey.HasVisionTower(encVl), "qwen3vl_4b 判为有视觉塔");
+                Check(PlatoKey.VisionProblem(encText, keyOk).IndexOf("vision tower") >= 0,
+                    "纯文本编码器 + 带 vision 的 key：带参考图会被拦");
+                Check(PlatoKey.VisionProblem(encVl, keyOk) == "", "VL 编码器 + 带 vision 的 key：检查通过");
+
+                // tela 只收 embed_tokens 为浮点的编码器；ComfyUI 那份 int8_convrot 会在 serve 启动时被拒
+                string encBf16 = Path.Combine(pkDir, "qwen3vl_4b_bf16.safetensors");
+                MakeSafetensors(encBf16,
+                    "{\"model.embed_tokens.weight\":{\"dtype\":\"BF16\",\"shape\":[151936,2560],\"data_offsets\":[0,0]}}");
+                Check(PlatoKey.EmbedDtype(encBf16) == "BF16", "能读出 embed_tokens 的 dtype");
+                Check(PlatoKey.EmbedProblem(encBf16) == "", "embed 是 BF16 的编码器判为 tela 可用");
+                Check(PlatoKey.EmbedProblem(encText).IndexOf("convrot") >= 0, "embed 是 INT8 的编码器被判 tela 不收");
+            }
+            finally { try { Directory.Delete(pkDir, true); } catch { } }
+
+            // ---------- 放大预设：引擎认的名字 + 必备权重文件名 ----------
+            MainForm.UpPreset up2 = MainForm.UpscalePreset(0);
+            Check(up2.Engine == "relayvsr-x2", "放大 2× 用引擎认的名字 relayvsr-x2");
+            Check(Array.IndexOf(up2.Dit, "relayvsr_x2_lightx2v_int8_convrot.safetensors") >= 0, "2× 认识 int8 DiT 文件名");
+            Check(Array.IndexOf(up2.Vae, "relayvsr_flash_vae_x2_fp32.safetensors") >= 0, "2× 认识 Flash VAE 文件名");
+            Check(MainForm.UpscalePreset(1).Engine == "relayvsr-x4", "4× 用 relayvsr-x4");
+            Check(MainForm.UpscalePreset(2).Engine == "seedvr2-3b", "SeedVR2 3B 用 seedvr2-3b");
+            Check(Array.IndexOf(MainForm.UpscalePreset(2).Vae, "ema_vae_fp16.safetensors") >= 0,
+                "SeedVR2 认 ema_vae_fp16.safetensors");
+            Check(MainForm.UpscalePreset(3).Engine == "seedvr2-7b", "SeedVR2 7B 用 seedvr2-7b");
+            Check(MainForm.UpscalePreset(99).Engine == "relayvsr-x2", "未知选中项回落到 2×");
+
+            // ---------- 模型目录打分：下了一半的空壳目录不能顶掉真目录 ----------
+            string mdRoot = Path.Combine(Path.GetTempPath(), "tela_selftest_md_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string fake = Path.Combine(mdRoot, "empty", "diffusion_models");
+                string real = Path.Combine(mdRoot, "real", "diffusion_models");
+                Directory.CreateDirectory(fake);
+                Directory.CreateDirectory(real);
+                Directory.CreateDirectory(Path.Combine(mdRoot, "real", "vae"));
+                MakeSizedFile(Path.Combine(fake, "half.safetensors"), 9L * 1024 * 1024);
+                MakeSizedFile(Path.Combine(real, "big.safetensors"), 17L * 1024 * 1024);
+                MakeSizedFile(Path.Combine(mdRoot, "real", "vae", "v.safetensors"), 17L * 1024 * 1024);
+                Check(AppInfo.ModelDirScore(Path.Combine(mdRoot, "empty")) == 0, "只有几 MB 残包的空壳目录得 0 分");
+                Check(AppInfo.ModelDirScore(Path.Combine(mdRoot, "real")) >= 2, "有真权重的目录得分更高");
+                Check(AppInfo.ModelDirScore(Path.Combine(mdRoot, "nope")) == 0, "不存在的模型目录得 0 分");
+            }
+            finally { try { Directory.Delete(mdRoot, true); } catch { } }
+
+            // ---------- 百万像素默认：生视频 1 MP / 生图 16 MP ----------
+            Check(Core.DefaultMegapixels("ref2va") == 1.0, "生视频（Ref2VA）默认 1 MP");
+            Check(Core.DefaultMegapixels("fl2va") == 1.0, "生视频（FL2VA）默认 1 MP");
+            Check(Core.DefaultMegapixels("viggle") == 1.0, "生视频（Viggle）默认 1 MP");
+            Check(Core.DefaultMegapixels("image") == 16.0, "生图默认 16 MP");
+            Check(Core.DefaultMpVideo == 1.0 && Core.DefaultMpImage == 16.0, "常量值 1 / 16");
+
+            // ---------- 审查修掉的几处回归 ----------
+            Dictionary<string, object> jsonNested = Core.ParseJson("{\"shots\":[{\"a\":1}],\"ref\":[\"x\",\"y\"]}");
+            Check(jsonNested != null && Core.ToObjectList(jsonNested["shots"]).Count == 1, "嵌套 JSON 数组（ArrayList）也能数出镜头");
+            Check(jsonNested != null && Core.ToObjectList(jsonNested["ref"]).Count == 2, "\"ref\":[...] 数组能读出来");
+            Check(Core.ToObjectList("not-an-array").Count == 0, "字符串不会被当数组读");
+            Check(Core.ToObjectList(new object[] { 1, 2 }).Count == 2, "顶层 object[] 照常读");
+            Check(Core.LooksLikeOom("CUDA out of memory") && Core.LooksLikeOom("显存不足"), "真正的 OOM 文案能认出来");
+            Check(!Core.LooksLikeOom("内存上限 24159 MB（给系统留出余量）"), "普通“内存上限”提示不再误报 OOM");
+            Check(!Core.LooksLikeOom("room zoom bloom"), "英文单词里的 oom 不再误报");
+            Check(Core.UniquePath("rel_no_dir.mp4") == "rel_no_dir.mp4", "无目录的相对路径不崩");
+
+            // ---------- 手机竖拍视频的旋转元数据 ----------
+            int rotW = 1920, rotH = 1080;
+            EnvFixer.ApplyVideoRotation(90, ref rotW, ref rotH);
+            Check(rotW == 1080 && rotH == 1920, "视频旋转 90° 宽高对调");
+            rotW = 832; rotH = 480;
+            EnvFixer.ApplyVideoRotation(-90, ref rotW, ref rotH);
+            Check(rotW == 480 && rotH == 832, "视频旋转 -90° 宽高对调");
+            rotW = 832; rotH = 480;
+            EnvFixer.ApplyVideoRotation(180, ref rotW, ref rotH);
+            Check(rotW == 832 && rotH == 480, "视频旋转 180° 宽高不变");
+            rotW = 832; rotH = 480;
+            EnvFixer.ApplyVideoRotation(0, ref rotW, ref rotH);
+            Check(rotW == 832 && rotH == 480, "没有旋转元数据时宽高不变");
+
             Console.WriteLine("--------------------------------");
             Console.WriteLine("通过 " + pass + " 项，失败 " + fail + " 项");
             if (fail > 0)
@@ -355,6 +537,24 @@ namespace TelaStudio
             }
             return 0;
         }
+        /// <summary>造一个只有头的 safetensors（自检用，不写权重数据）。</summary>
+        static void MakeSafetensors(string path, string json)
+        {
+            byte[] buf = Encoding.UTF8.GetBytes(json);
+            using (FileStream fs = new FileStream(path, FileMode.Create, FileAccess.Write))
+            {
+                fs.Write(BitConverter.GetBytes((ulong)buf.Length), 0, 8);
+                fs.Write(buf, 0, buf.Length);
+            }
+        }
+
+        /// <summary>造一个指定长度的空文件（自检用，测模型目录打分）。</summary>
+        static void MakeSizedFile(string path, long bytes)
+        {
+            using (FileStream fs = new FileStream(path, FileMode.Create, FileAccess.Write))
+                fs.SetLength(bytes);
+        }
+
         /// <summary>造一份 tela doctor 结构（单测用，不依赖本机显卡）。</summary>
         static Dictionary<string, object> FakeDoctor(int cc, string support, long vramTotal, long ramTotal)
         {
