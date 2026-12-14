@@ -11,12 +11,20 @@
 
 | tela-Studio | 需要的 tela 引擎 | CUDA / 驱动 | 说明 |
 |---|---|---|---|
-| **0.7.0（当前）** | **tela ≥ 0.5.20** | **cu128：CUDA 12.8+/R570+**；**cu134：CUDA 13.0+/R580+** | 模型网盘/一键下载、Plato Key 管理、放大/ControlNet 修复、图像与 Viggle 保持原始比例、全代码审查与低级问题修复 |
+| **0.7.1（当前）** | **tela ≥ 0.5.20** | **cu128：CUDA 12.8+/R570+**；**cu134：CUDA 13.0+/R580+** | 修复新驱动 `nvidia-smi` 的 cu128/cu134 选包问题；已有引擎时先确认再下载覆盖 |
+| 0.7.0 | tela ≥ 0.5.20 | 同上 | 模型网盘/一键下载、Plato Key 管理、放大/ControlNet 修复、图像与 Viggle 保持原始比例、全代码审查与低级问题修复 |
 | 0.6.0 | tela ≥ 0.5.20 | 同上 | 界面重做（1920×1080 可缩放）、0.5.20 全功能、ControlNet-Union v2、RelayVSR / SeedVR2、Plato Key |
 | 0.5.x | tela 0.5.0 ~ 0.5.20 | 同上 | 界面迭代、左侧导航、右侧 UP 推荐、深色主题 |
 | 0.4.x | tela 0.4.24+ | cu128 | 只有基础生成 |
 
 界面标题下方、左侧导航底部、环境检测三处都会显示**当前引擎实际版本 + cu 分支 + 适配口径**（`适配 tela ≥ 0.5.20 · cu128（CUDA 12.8+/R570+）或 cu134（CUDA 13.0+/R580+）`），对不上时按上表换包即可。
+
+**0.7.1 这一版做了什么**
+
+- 修复下载器选包：新驱动 `nvidia-smi` 输出 `CUDA UMD Version: 13.4`（旧版只认 `CUDA Version:`），以前会误选 cu128（约 600 MB），现在正确识别并选 cu134（约 476 MB）；老格式输出和读不到版本时的回退逻辑也保留。
+- 安装目录里已经有 tela 引擎时，点「① 下载 tela 程序」会先提示已有版本和 cu 分支，确认后才重新下载覆盖。
+- README 补充 `.part` 临时文件说明：下载中断留下的是未完成文件，不能直接解压；再点 ① 会续传。
+- 内置自检 178 项全过。
 
 **0.7.0 这一版做了什么**
 
@@ -149,7 +157,9 @@ Ref2VA / FL2VA / Viggle 各有自己的宽高比复选框。
 - **网盘下载全部模型**（最上面黄色按钮）：复制夸克链接 <https://pan.quark.cn/s/1250cdf308df>，提示用夸克网盘打开
 - **① 下载 tela 程序**（cu128 约 600 MB / cu134 约 476 MB）：从 GitHub 下 `tela-windows-x86_64-cu128.zip` 或 `tela-windows-x86_64-cu134.zip`，解压到安装目录\tela
   - 地址是 `/releases/latest/download/…`，**每次点都是官方的最新正式版**（预发布版不算）
+  - 安装目录里已经有 tela 引擎时会先提示已有版本，确认后才重新下载覆盖
   - 下完会打一行版本，例如 `完成：…\tela\bin\tela.exe　（sfumato tela 0.5.20 (abi v5)）`
+  - 下载时先写 `文件名.zip.part`，下完并校验长度后才改成 `.zip` 并自动解压；`.part` 是未下完的临时文件，不能直接解压，中断后再点 ① 会接着续传
 - **② 下载模型**（约 36 GB）：三个 INT4 checkpoint + 2D Image VAE，自动断点续传
 - **③ 下载扩展模型**（约 50 GB）：Viggle 角色互换/视频剪辑 + pi-H3 DWD 适配器 + ControlNet-Union
 - **④ 只下 ControlNet-Union**（6.3 GB）
@@ -482,7 +492,7 @@ build.cmd
 - `Program.cs`：入口与命令行参数
 
 ```bat
-tela-Studio.exe --selftest    :: 跑内置自检（175 项）
+tela-Studio.exe --selftest    :: 跑内置自检（178 项）
 ```
 
 ### 无人值守（CLI）
