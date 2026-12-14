@@ -76,6 +76,21 @@ namespace TelaStudio
             try { ClientSize = new Size(w, h); ApplyLayout(); } catch { }
         }
 
+        /// <summary>开发/测试用：设百万像素（验证"= W×H · MP"这行在各种宽度下都排得下）。</summary>
+        public void SetMpForTest(double mp)
+        {
+            try
+            {
+                if (numMP == null) return;
+                decimal v = (decimal)mp;
+                if (v < numMP.Minimum) v = numMP.Minimum;
+                if (v > numMP.Maximum) v = numMP.Maximum;
+                numMP.Value = v;
+                ApplyAspectChoice();
+            }
+            catch { }
+        }
+
         /// <summary>诊断用：页签显示区和每个页的实际尺寸。</summary>
         public string DiagLayout()
         {
@@ -206,7 +221,25 @@ namespace TelaStudio
 
             void Place()
             {
-                try { Bounds = new Rectangle(target.Left - 3, target.Top - 3, target.Width + 6, target.Height + 6); }
+                try
+                {
+                    Bounds = new Rectangle(target.Left - 3, target.Top - 3, target.Width + 6, target.Height + 6);
+                    // 关键：控件区域要挖掉中间，只留外面 3px 的描边。
+                    // WinForms 的「透明」只重画父容器背景，不会画兄弟控件；不挖空的话
+                    // 输入框一获得焦点，描边层就把整块输入框盖成背景色 —— 提示词看着就像凭空没了。
+                    int w = Math.Max(4, Width - 1), h = Math.Max(4, Height - 1);
+                    int rad = Math.Min(9, Math.Max(4, h / 2));
+                    int iw = Math.Max(1, Width - 6), ih = Math.Max(1, Height - 6);
+                    using (System.Drawing.Drawing2D.GraphicsPath outer = SmokeFx.RoundRect(new Rectangle(0, 0, w, h), rad))
+                    using (System.Drawing.Drawing2D.GraphicsPath inner = SmokeFx.RoundRect(new Rectangle(3, 3, iw, ih), Math.Max(2, rad - 3)))
+                    {
+                        Region reg = new Region(outer);
+                        reg.Exclude(inner);
+                        Region old = Region;
+                        Region = reg;
+                        if (old != null) old.Dispose();
+                    }
+                }
                 catch { }
             }
 
@@ -278,6 +311,7 @@ namespace TelaStudio
                 PlaceChildren(navPanel, new Size(168, 780));
                 PlaceChildren(adPanel, new Size(118, 780));
                 PlaceChildren(paramPanel, new Size(1018, 226));
+                FlowRows(paramPanel);
                 PlaceChildren(footPanel, new Size(BaseW, 70));
                 PlaceQr();
             }
@@ -316,15 +350,22 @@ namespace TelaStudio
         /// <summary>已经压到底层的标签（只压一次，别每次布局都重排队列）。</summary>
         readonly System.Collections.Generic.HashSet<Control> sentBack = new System.Collections.Generic.HashSet<Control>();
 
-        /// <summary>扫一遍补挂：启动时那次遍历偶尔会漏掉个别下拉框（右侧露白色按钮），这里兜底。</summary>
+        /// <summary>扫一遍补挂：启动时那次遍历偶尔会漏掉个别下拉框（右侧露白色按钮），这里兜底。
+        /// 注意：只在遍历结束后才 Apply —— 挂自绘控件会往 Controls 里加东西，
+        /// 边遍历边加会漏掉后面的控件，标签就会被摆到别人的位置上（0.6.0 的"百万像素"错位就是这个）。</summary>
         readonly System.Collections.Generic.HashSet<Control> themedCtl = new System.Collections.Generic.HashSet<Control>();
-        void EnsureThemed(Control c)
+
+        bool NeedThemed(Control c)
         {
-            if (c == null || c.IsDisposed) return;
+            if (c == null || c.IsDisposed) return false;
             bool want = c is ComboBox || c is NumericUpDown || c is ListBox
                 || c is RichTextBox || (c is TextBox && ((TextBox)c).Multiline);
-            if (!want) return;
-            if (themedCtl.Contains(c)) return;
+            return want && !themedCtl.Contains(c);
+        }
+
+        void ApplyThemed(Control c)
+        {
+            if (c == null || c.IsDisposed || themedCtl.Contains(c)) return;
             themedCtl.Add(c);
             try { DarkScroll.Apply(c); } catch { }
             // 聚焦时的一圈浅绿描边（GDI+ 自绘；点击穿透，不影响输入）
@@ -339,12 +380,19 @@ namespace TelaStudio
         /// <summary>容器内：把设计坐标按容器实际尺寸缩放。字体跟着放大，但不超过 1.3 倍。</summary>
         void PlaceChildren(Control parent, Size designSize)
         {
+            try { PlaceChildrenCore(parent, designSize); }
+            catch { }   // 单个容器排布失败不要让整窗布局中断（否则后面的控件会停在旧坐标）
+        }
+
+        void PlaceChildrenCore(Control parent, Size designSize)
+        {
             float sx = parent.ClientSize.Width / (float)Math.Max(1, designSize.Width);
             float sy = parent.ClientSize.Height / (float)Math.Max(1, designSize.Height);
             float fs = (parent == headBar) ? Math.Min(sx, 1.28f) : Math.Min(sx, sy);
             fs = Math.Max(0.88f, Math.Min(1.30f, fs));
 
             System.Collections.Generic.List<Control> toBack = null;
+            System.Collections.Generic.List<Control> pendingTheme = null;
             foreach (Control c in Kids(parent))
             {
                 if ((c.Tag as string) == "ov") continue;
@@ -368,7 +416,11 @@ namespace TelaStudio
                         c.Font = want;
                 }
                 c.SetBounds(x, y, w, h);
-                EnsureThemed(c);
+                if (NeedThemed(c))
+                {
+                    if (pendingTheme == null) pendingTheme = new System.Collections.Generic.List<Control>();
+                    pendingTheme.Add(c);
+                }
                 if (c is Label && !sentBack.Contains(c))
                 {
                     // 文字标签压到最底层（只做一次）：透明 Label 会用自己的背景盖住右边的数字框
@@ -378,13 +430,66 @@ namespace TelaStudio
                 if (IsContainer(c) && designBounds.ContainsKey(c))
                     PlaceChildren(c, r.Size);
             }
-            // 注意：不能在遍历 Controls 的过程中调 SendToBack，集合顺序一变会漏控件、把标签摆到别人位置上
+            // 注意：不能在遍历 Controls 的过程中改集合（SendToBack 会重排、挂自绘覆盖层会新增），
+            // 否则会漏掉后面的控件、把它们摆到别人的位置上。统一放到遍历之后做。
+            if (pendingTheme != null)
+                foreach (Control t in pendingTheme) ApplyThemed(t);
             if (toBack != null)
                 for (int i = toBack.Count - 1; i >= 0; i--)
                 {
                     Control t = toBack[i];
                     try { t.SendToBack(); sentBack.Add(t); } catch { }
                 }
+        }
+
+        /// <summary>参数区按行重排：同一行的控件按设计顺序排，标签按文字实际宽度占位，
+        /// 后面的控件依次右移。这样不管窗口多宽、字体放大多少，标签和数字框都不会叠在一起。</summary>
+        void FlowRows(Control panel)
+        {
+            if (panel == null || !designBounds.ContainsKey(panel)) return;
+            float sx = panel.ClientSize.Width / 1018f;
+            System.Collections.Generic.List<Control> all = new System.Collections.Generic.List<Control>();
+            foreach (Control c in Kids(panel))
+            {
+                if ((c.Tag as string) == "ov" || !c.Visible) continue;
+                Rectangle r;
+                if (!designBounds.TryGetValue(c, out r)) continue;
+                all.Add(c);
+            }
+            if (all.Count == 0) return;
+            all.Sort(delegate(Control a, Control b) { return designBounds[a].Y.CompareTo(designBounds[b].Y); });
+
+            int i = 0;
+            while (i < all.Count)
+            {
+                // 同一行：设计 Y 相差 10px 以内算一行
+                int bandY = designBounds[all[i]].Y;
+                System.Collections.Generic.List<Control> row = new System.Collections.Generic.List<Control>();
+                while (i < all.Count && designBounds[all[i]].Y - bandY <= 10)
+                {
+                    row.Add(all[i]);
+                    i++;
+                }
+                row.Sort(delegate(Control a, Control b) { return designBounds[a].X.CompareTo(designBounds[b].X); });
+                int prevRight = 0, prevDesignRight = 0;
+                bool first = true;
+                foreach (Control c in row)
+                {
+                    Rectangle r = designBounds[c];
+                    int gap = Math.Max(0, r.X - prevDesignRight);
+                    int x = first ? (int)Math.Round(r.X * sx) : prevRight + (int)Math.Round(gap * sx);
+                    int w = Math.Max(4, (int)Math.Round(r.Width * sx));
+                    if (c is Label && !string.IsNullOrEmpty(c.Text))
+                    {
+                        int need = TextRenderer.MeasureText(c.Text, c.Font).Width + 6;
+                        if (need > w) w = need;
+                    }
+                    c.SetBounds(x, c.Top, w, c.Height);
+                    prevRight = x + w;
+                    prevDesignRight = r.X + r.Width;
+                    first = false;
+                }
+            }
         }
 
         /// <summary>日志框右侧两张二维码：贴日志区右边，不参与整体缩放。</summary>
@@ -410,12 +515,21 @@ namespace TelaStudio
         /// <summary>滚动条刷黑 + 绿色箭头（原生控件只能这样处理）。</summary>
         void HookDarkScroll(Control root)
         {
+            // 先收集、后挂：DarkScroll.Apply 会往 Controls 里加自绘覆盖层，
+            // 边遍历边加会漏掉后面的控件（下拉框右侧就露白按钮）
+            System.Collections.Generic.List<Control> targets = new System.Collections.Generic.List<Control>();
+            CollectScrollTargets(root, targets);
+            foreach (Control c in targets) DarkScroll.Apply(c);
+        }
+
+        void CollectScrollTargets(Control root, System.Collections.Generic.List<Control> targets)
+        {
             foreach (Control c in Kids(root))
             {
                 if ((c.Tag as string) == "ov") continue;
                 if (c is ListBox || c is RichTextBox || c is TextBox || c is ComboBox || c is NumericUpDown)
-                    DarkScroll.Apply(c);
-                HookDarkScroll(c);
+                    targets.Add(c);
+                CollectScrollTargets(c, targets);
             }
         }
 
@@ -561,10 +675,51 @@ namespace TelaStudio
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]
         static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
         static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        // 方法名不是 SendMessage，必须显式 EntryPoint，否则 DllImport 找 "SendMessageInt" 直接抛
+        // EntryPointNotFoundException（以前被 catch{} 吞了 → 行数永远是 -1 → 滚动条完全失效）
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
         static extern int SendMessageInt(IntPtr h, int msg, IntPtr w, IntPtr l);
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct RECT { public int Left, Top, Right, Bottom; }
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
+        static extern IntPtr SendMessageRect(IntPtr h, int msg, IntPtr w, ref RECT l);
+
+        // 自绘滚动条盖在控件右侧 16px 上：文字排版区必须同步让出这段宽度，
+        // 否则多行文本框每一行最后 1~2 个字会被滚动条挡住（实测可见）。
+        public const int TextInset = 20;
+
+        static void ReserveRightInset(Control c)
+        {
+            try
+            {
+                if (c == null || !c.IsHandleCreated) return;
+                if (c is RichTextBox)
+                {
+                    // RichEdit：EM_SETMARGINS，低 16 位左边距、高 16 位右边距
+                    int m = (int)SendMessage(c.Handle, 0xD4 /*EM_GETMARGINS*/, IntPtr.Zero, IntPtr.Zero);
+                    int right = (m >> 16) & 0xFFFF;
+                    if (right != TextInset)
+                        SendMessage(c.Handle, 0xD3, (IntPtr)3, (IntPtr)(TextInset << 16));
+                }
+                else if (c is TextBox)
+                {
+                    // 多行 Edit 不认 EM_SETMARGINS，要用 EM_GETRECT / EM_SETRECT 改排版矩形
+                    RECT rc = new RECT();
+                    SendMessageRect(c.Handle, 0xB2 /*EM_GETRECT*/, IntPtr.Zero, ref rc);
+                    int want = c.ClientSize.Width - TextInset;
+                    if (want < rc.Left + 8) want = rc.Left + 8;
+                    if (rc.Right != want)
+                    {
+                        rc.Right = want;
+                        SendMessageRect(c.Handle, 0xB3 /*EM_SETRECT*/, (IntPtr)1, ref rc);
+                    }
+                }
+            }
+            catch { }
+        }
 
         /// <summary>贴在控件右边的自绘滚动条。</summary>
         class ScrollBarOverlay : Control
@@ -585,14 +740,47 @@ namespace TelaStudio
                 BringToFront();
                 Place();
                 target.LocationChanged += delegate { Place(); };
-                target.SizeChanged += delegate { Place(); Sync(); Invalidate(); };
-                target.VisibleChanged += delegate { Visible = target.Visible; };
+                target.SizeChanged += delegate { ReserveRightInset(target); Sync(); Invalidate(); };
+                target.VisibleChanged += delegate { UpdateVisibility(); };
                 target.TextChanged += delegate { Sync(); Invalidate(); };
+                target.HandleCreated += delegate { ReserveRightInset(target); };
+                // 换字体（窗口缩放时 PlaceChildren 会重设 Font）会把 EM_SETRECT 的排版矩形冲回默认，
+                // 所以字体变了也要补一次；否则缩放窗口后文字又会钻到滚动条底下
+                target.FontChanged += delegate { ReserveRightInset(target); };
+                // 文本框关掉原生滚动条后，鼠标滚轮/箭头键都不会自己滚（WM_MOUSEWHEEL 没滚动条就不处理），
+                // 这里自己接住滚轮：一格滚 3 行
+                target.MouseWheel += delegate(object s, MouseEventArgs e)
+                {
+                    int step = -Math.Sign(e.Delta) * 3;
+                    if (step != 0) ScrollBy(step);
+                    HandledMouseEventArgs h = e as HandledMouseEventArgs;
+                    if (h != null) h.Handled = true;
+                };
+                target.MouseDown += delegate { Sync(); Invalidate(); };
+                target.KeyUp += delegate { Sync(); Invalidate(); };
                 timer = new Timer();
                 timer.Interval = 200;
-                timer.Tick += delegate { Sync(); Invalidate(); };
+                timer.Tick += delegate
+                {
+                    if (IsDisposed || target.IsDisposed || Parent == null) { timer.Stop(); return; }
+                    Sync(); Invalidate();
+                };
                 timer.Start();
                 Sync();
+                ReserveRightInset(target);
+                Sync();
+                UpdateVisibility();
+            }
+
+            /// <summary>内容装得下就藏起来，别摆一条点不动的假滚动条。</summary>
+            void UpdateVisibility()
+            {
+                try
+                {
+                    bool show = target != null && target.Visible && NeedBar();
+                    if (Visible != show) Visible = show;
+                }
+                catch { }
             }
 
             void Place()
@@ -616,16 +804,21 @@ namespace TelaStudio
                         first = lb.TopIndex;
                         visible = Math.Max(1, target.ClientSize.Height / Math.Max(1, lb.ItemHeight));
                     }
-                    else if (target is TextBox)
+                    else if (target is TextBox || target is RichTextBox)
                     {
+                        ReserveRightInset(target);   // 以原生排版矩形为准，任何情况下被冲掉都能自动补回
+                        // RichTextBox 以前没进这个分支：total 一直是 0，滑块画满整条、拖也拖不动
                         total = SendMessageInt(target.Handle, 0xBA, IntPtr.Zero, IntPtr.Zero);   // EM_GETLINECOUNT
                         first = SendMessageInt(target.Handle, 0xCE, IntPtr.Zero, IntPtr.Zero);   // EM_GETFIRSTVISIBLELINE
-                        visible = Math.Max(1, target.ClientSize.Height / Math.Max(1, target.Font.Height));
+                        // 行距按「字高 + 2」估：直接用 Font.Height 会把可显示行数估多，刚好差一行时点箭头就不动
+                        int lineH = Math.Max(1, target.Font.Height + 2);
+                        visible = Math.Max(1, (target.ClientSize.Height - 4) / lineH);
                     }
                     if (total < 0) total = 0;
                     if (first < 0) first = 0;
                 }
                 catch { }
+                UpdateVisibility();
             }
 
             Rectangle ThumbRect()
@@ -655,7 +848,8 @@ namespace TelaStudio
 
             protected override void OnMouseDown(MouseEventArgs e)
             {
-                if (!NeedBar()) return;
+                Sync();                       // 先取最新行数/首行，别拿 200ms 前的旧值
+                Invalidate();
                 if (e.Y < 16) { ScrollBy(-1); return; }
                 if (e.Y > Height - 16) { ScrollBy(1); return; }
                 Rectangle th = ThumbRect();
@@ -685,7 +879,7 @@ namespace TelaStudio
             bool NeedBar()
             {
                 if (target is ListBox) return ((ListBox)target).Items.Count > Math.Max(3, target.ClientSize.Height / Math.Max(1, ((ListBox)target).ItemHeight));
-                if (target is TextBox) return total > visible + 1;
+                if (target is TextBox || target is RichTextBox) return total > visible;
                 return true;
             }
 
@@ -705,7 +899,7 @@ namespace TelaStudio
                     {
                         ((ListBox)target).TopIndex = line;
                     }
-                    else if (target is TextBox)
+                    else if (target is TextBox || target is RichTextBox)
                     {
                         int delta = line - first;
                         if (delta != 0)
@@ -775,6 +969,7 @@ namespace TelaStudio
             {
                 try
                 {
+                    if (!target.Enabled) return;      // 被禁用的下拉框/数字框点箭头不应该响应
                     if (!spin)
                     {
                         ComboBox cb = (ComboBox)target;
