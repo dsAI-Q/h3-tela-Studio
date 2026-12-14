@@ -85,6 +85,7 @@ namespace TelaStudio
             txtLog.Font = new Font("Consolas", 9f);
             txtLog.Text = "";
             Controls.Add(txtLog);
+        DarkScroll.Attach(txtLog);
 
             btnFix = new Button();
             btnFix.Text = "一键安装缺失项";
@@ -161,13 +162,11 @@ namespace TelaStudio
                     r = new EnvReport();
                     r.Items.Add(new EnvItem("检测出错", EnvState.Fail, ex.Message, EnvFix.None));
                 }
-                BeginInvoke((Action)delegate { ApplyReport(r); });
+                try { if (!IsDisposed && !Disposing) BeginInvoke((Action)delegate { ApplyReport(r); }); } catch { }
             });
             worker.IsBackground = true;
             worker.Start();
-        }
-
-        void ApplyReport(EnvReport r)
+        }        void ApplyReport(EnvReport r)
         {
             report = r;
             busy = false;
@@ -235,7 +234,7 @@ namespace TelaStudio
                 Log("打开下载窗口：请点「① 下载 tela 程序」或「② 下载模型」");
                 if (File.Exists(Path.Combine(EnvFixer.PortableDir, "ffmpeg.exe")) == false)
                     Log("提示：下拉到下面可以顺便装 ffmpeg 和运行库");
-                using (ModelDownloadForm dlg = new ModelDownloadForm()) dlg.ShowDialog(this);
+                using (ModelDownloadForm dlg = new ModelDownloadForm(modelsDir)) dlg.ShowDialog(this);
                 Changed = true;
                 StartCheck();
                 return;
@@ -314,28 +313,39 @@ namespace TelaStudio
 
         void SetBusy(bool on)
         {
-            if (InvokeRequired) { BeginInvoke((Action)delegate { SetBusy(on); }); return; }
-            btnAgain.Enabled = !on;
-            btnPickFf.Enabled = !on;
-            btnCopy.Enabled = !on;
-            btnClose.Enabled = true;
-            btnFix.Enabled = !on && report != null && report.PendingFixes().Count > 0;
+            if (IsDisposed || Disposing) return;
+            try
+            {
+                if (InvokeRequired) { BeginInvoke((Action)delegate { SetBusy(on); }); return; }
+                btnAgain.Enabled = !on;
+                btnPickFf.Enabled = !on;
+                btnCopy.Enabled = !on;
+                btnClose.Enabled = true;
+                btnFix.Enabled = !on && report != null && report.PendingFixes().Count > 0;
+            }
+            catch { }
         }
 
         void SetBar(int pct)
         {
-            if (InvokeRequired) { BeginInvoke((Action)delegate { SetBar(pct); }); return; }
-            if (pct < 0) pct = 0;
-            if (pct > 100) pct = 100;
-            if (bar.Style != ProgressBarStyle.Continuous) bar.Style = ProgressBarStyle.Continuous;
-            bar.Value = pct;
+            if (IsDisposed || Disposing) return;
+            try
+            {
+                if (InvokeRequired) { BeginInvoke((Action)delegate { SetBar(pct); }); return; }
+                if (pct < 0) pct = 0;
+                if (pct > 100) pct = 100;
+                if (bar.Style != ProgressBarStyle.Continuous) bar.Style = ProgressBarStyle.Continuous;
+                bar.Value = pct;
+            }
+            catch { }
         }
 
         public void Log(string s)
         {
-            if (InvokeRequired) { BeginInvoke((Action)delegate { Log(s); }); return; }
+            if (IsDisposed || Disposing) return;
             try
             {
+                if (InvokeRequired) { BeginInvoke((Action)delegate { Log(s); }); return; }
                 txtLog.AppendText("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + s + Environment.NewLine);
                 txtLog.SelectionStart = txtLog.TextLength;
                 txtLog.ScrollToCaret();
