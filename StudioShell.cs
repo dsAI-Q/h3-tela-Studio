@@ -543,7 +543,7 @@ namespace TelaStudio
             lblUpHint = new Label();
             lblUpHint.ForeColor = Color.Gray;
             lblUpHint.SetBounds(166, 208, 800, 44);
-            lblUpHint.Text = "第一次要下放大模型（RelayVSR 约 1 GB，SeedVR2 更大）。放大不做音频同步，音轨原样保留。";
+            lblUpHint.Text = "放大要两个文件：DiT 放 models\\diffusion_models，VAE 放 models\\vae（RelayVSR x2 = relayvsr_x2_lightx2v_int8_convrot + relayvsr_flash_vae_x2_fp32，共约 4.9 GB）。缺哪个会直接告诉你。";
             tabUpscale.Controls.Add(lblUpHint);
         }
 
@@ -656,10 +656,11 @@ namespace TelaStudio
             Label a1 = new Label(); a1.Text = "文本编码器"; a1.SetBounds(12, 40, 90, 20);
             tabAdv.Controls.Add(a1);
             cboTextEnc = new ComboBox();
-            cboTextEnc.SetBounds(104, 38, 520, 24);
+            cboTextEnc.SetBounds(104, 38, 400, 24);
             cboTextEnc.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboTextEnc.DropDownWidth = 640;
             tabAdv.Controls.Add(cboTextEnc);
-            Button b1 = new Button(); b1.Text = "浏览…"; b1.SetBounds(632, 37, 70, 26);
+            Button b1 = new Button(); b1.Text = "浏览…"; b1.SetBounds(512, 37, 62, 26);
             b1.Click += delegate
             {
                 OpenFileDialog d = new OpenFileDialog();
@@ -673,17 +674,21 @@ namespace TelaStudio
             };
             tabAdv.Controls.Add(b1);
 
-            Label a2 = new Label(); a2.Text = "Plato Key"; a2.SetBounds(712, 40, 80, 20);
+            Label a2 = new Label(); a2.Text = "Plato Key"; a2.SetBounds(584, 40, 78, 20);
             tabAdv.Controls.Add(a2);
             cboPlatoKey = new ComboBox();
-            cboPlatoKey.SetBounds(796, 38, 170, 24);
+            cboPlatoKey.SetBounds(666, 38, 236, 24);
             cboPlatoKey.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboPlatoKey.DropDownWidth = 640;
             tabAdv.Controls.Add(cboPlatoKey);
+            Button bPlato = new Button(); bPlato.Text = "管理…"; bPlato.SetBounds(908, 37, 64, 26);
+            bPlato.Click += delegate { OpenPlatoManager(); };
+            tabAdv.Controls.Add(bPlato);
 
             Label a3 = new Label();
             a3.ForeColor = Color.Gray;
-            a3.SetBounds(12, 66, 960, 18);
-            a3.Text = "换成 2B/4B/8B 小编码器后，25.6 GB 的 32B 不再常驻内存；Plato Key 必须和小编码器配套（引擎 0.5.20+）。";
+            a3.SetBounds(12, 66, 976, 18);
+            a3.Text = "换成 2B/4B/8B 小编码器后，25.6 GB 的 32B 不再常驻内存；「管理…」里导入 key、看维度和配对（引擎 0.5.20+）。";
             tabAdv.Controls.Add(a3);
 
             Label g1 = new Label(); g1.Text = "GPU 占用上限 %"; g1.SetBounds(12, 96, 110, 20);
@@ -820,6 +825,46 @@ namespace TelaStudio
             else if (cboControlModel.Items.Count > 0) cboControlModel.SelectedIndex = 0;
         }
 
+        /// <summary>高级页「Plato Key → 管理…」：导入 / 校验 / 配对，选完把编码器和 key 一起回填。</summary>
+        void OpenPlatoManager()
+        {
+            string md = txtModels == null ? "" : txtModels.Text.Trim();
+            if (md.Length == 0)
+            {
+                MessageBox.Show(this, "先设置模型目录（顶部「模型目录」）。", "提示");
+                return;
+            }
+            string curKey = (cboPlatoKey != null && cboPlatoKey.SelectedIndex > 0 && cboPlatoKey.SelectedItem != null)
+                ? cboPlatoKey.SelectedItem.ToString() : "";
+            string curEnc = (cboTextEnc != null && cboTextEnc.SelectedIndex > 0 && cboTextEnc.SelectedItem != null)
+                ? cboTextEnc.SelectedItem.ToString() : "";
+
+            using (PlatoKeyForm d = new PlatoKeyForm(md, curKey, curEnc))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                RefreshEncoders();
+                if (cboTextEnc != null && d.SelectedEncoder.Length > 0)
+                {
+                    if (!cboTextEnc.Items.Contains(d.SelectedEncoder)) cboTextEnc.Items.Add(d.SelectedEncoder);
+                    cboTextEnc.SelectedItem = d.SelectedEncoder;
+                }
+                if (cboPlatoKey != null && d.SelectedKey.Length > 0)
+                {
+                    if (!cboPlatoKey.Items.Contains(d.SelectedKey)) cboPlatoKey.Items.Add(d.SelectedKey);
+                    cboPlatoKey.SelectedItem = d.SelectedKey;
+                }
+                string problem = PlatoKey.CheckPair(md, d.SelectedEncoder, d.SelectedKey);
+                if (problem.Length > 0)
+                {
+                    MessageBox.Show(this, problem, "配对检查");
+                    return;
+                }
+                PlatoKeyProbe p = PlatoKey.Probe(d.SelectedKey);
+                Log("已选 Plato Key：" + PlatoKey.Describe(p) + "　配小编码器 " + Path.GetFileName(d.SelectedEncoder)
+                    + "（改这两个会重启 tela serve）");
+            }
+        }
+
         /// <summary>高级页的文本编码器 / Plato Key 下拉。</summary>
         void RefreshEncoders()
         {
@@ -834,8 +879,26 @@ namespace TelaStudio
                 string md = txtModels.Text.Trim();
                 string te = Path.Combine(md, "text_encoders");
                 if (Directory.Exists(te))
+                {
+                    // 能用的排前面：embed 是浮点（tela 收）且带视觉塔（能带参考图）；
+                    // ComfyUI 那种 embed 也 INT8 量化的文件排最后，选错了开跑前会被拦。
+                    List<string> vl = new List<string>(), other = new List<string>();
                     foreach (string f in Directory.GetFiles(te, "*.safetensors"))
-                        cboTextEnc.Items.Add(f);
+                    {
+                        bool ok = PlatoKey.EmbedProblem(f).Length == 0 && PlatoKey.HasVisionTower(f);
+                        if (ok) vl.Add(f); else other.Add(f);
+                    }
+                    vl.Sort(delegate(string a, string b)
+                    {
+                        bool ah = PlatoKey.IsH3EncoderName(Path.GetFileName(a));
+                        bool bh = PlatoKey.IsH3EncoderName(Path.GetFileName(b));
+                        if (ah != bh) return ah ? -1 : 1;
+                        return string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
+                    });
+                    other.Sort(StringComparer.OrdinalIgnoreCase);
+                    foreach (string f in vl) cboTextEnc.Items.Add(f);
+                    foreach (string f in other) cboTextEnc.Items.Add(f);
+                }
                 string pk = Path.Combine(md, "plato_keys");
                 if (Directory.Exists(pk))
                     foreach (string f in Directory.GetFiles(pk, "*.safetensors"))
@@ -850,7 +913,11 @@ namespace TelaStudio
             string exe = txtTela == null ? "" : txtTela.Text.Trim();
             bool hasPlato = Core.EngineHasFlag(exe, "--plato-key");
             cboPlatoKey.Enabled = hasPlato;
-            if (!hasPlato) cboPlatoKey.Items[0] = "（这个引擎不支持）";
+            if (!hasPlato)
+            {
+                cboPlatoKey.Items[0] = "（这个引擎不支持）";
+                cboPlatoKey.SelectedIndex = 0;   // 别让不支持 plato-key 的引擎还带着旧 key 发请求
+            }
         }
 
         /// <summary>高级页顶部的引擎能力说明。</summary>
@@ -868,11 +935,86 @@ namespace TelaStudio
                 + "　放大：" + (up ? "支持" : "不支持")
                 + "　ControlNet：" + (cn ? "支持" : "不支持");
             if (btnUpscaleStart != null) btnUpscaleStart.Enabled = up || ver.Length == 0;
+            // 用户换了引擎路径后 Plato Key 下拉的可用状态也要跟着变（RefreshEncoders 只在启动/换模型目录时跑）
+            if (cboPlatoKey != null && cboPlatoKey.Items.Count > 0)
+            {
+                bool plato = Core.EngineHasFlag(exe, "--plato-key");
+                cboPlatoKey.Enabled = plato;
+                string first = cboPlatoKey.Items[0] == null ? "" : cboPlatoKey.Items[0].ToString();
+                if (!plato && first.StartsWith("（不用"))
+                    cboPlatoKey.Items[0] = "（这个引擎不支持）";
+                else if (plato && first.StartsWith("（这个引擎不支持"))
+                    cboPlatoKey.Items[0] = "（不用）";
+                if (!plato && cboPlatoKey.SelectedIndex > 0) cboPlatoKey.SelectedIndex = 0;
+            }
         }
 
         // ---------------- 放大（独立跑引擎） ----------------
 
         Process upscaleProc;
+
+        /// <summary>放大预设：引擎认的 --upscaler 名字 + 必备权重 + VAE 候选（引擎自己在 models\vae 里找）。</summary>
+        internal class UpPreset
+        {
+            public string Engine = "";
+            public string[] Dit = new string[0];
+            public string[] Vae = new string[0];
+            public string Download = "";
+        }
+
+        internal static UpPreset UpscalePreset(int index)
+        {
+            UpPreset p = new UpPreset();
+            switch (index)
+            {
+                case 1:
+                    p.Engine = "relayvsr-x4";
+                    p.Dit = new string[] { "relayvsr_x4_lightx2v_int8_convrot.safetensors", "relayvsr_x4_lightx2v_bf16.safetensors", "relayvsr_x4_lightx2v_fp16.safetensors" };
+                    p.Vae = new string[] { "relayvsr_flash_vae_x4_fp32.safetensors", "relayvsr_flash_vae_x4_bf16.safetensors" };
+                    p.Download = "4× 的权重下载页还没放：要自己找 relayvsr_x4_lightx2v_*.safetensors 和 relayvsr_flash_vae_x4_*.safetensors。";
+                    break;
+                case 2:
+                    p.Engine = "seedvr2-3b";
+                    p.Dit = new string[] { "seedvr2_3b_int8_convrot.safetensors", "seedvr2_ema_3b_fp16.safetensors", "seedvr2_ema_3b_fp8_e4m3fn.safetensors" };
+                    p.Vae = new string[] { "seedvr2_ema_vae_fp16.safetensors", "ema_vae_fp16.safetensors", "seedvr2_ema_vae_bf16.safetensors" };
+                    p.Download = "用下载页「⑥ 下载放大模型 SeedVR2 3B」（会一起下 ema_vae_fp16）。";
+                    break;
+                case 3:
+                    p.Engine = "seedvr2-7b";
+                    p.Dit = new string[] { "seedvr2_ema_7b_fp16.safetensors", "seedvr2_7b_sharp_fp16.safetensors", "seedvr2_ema_7b_sharp_fp16.safetensors" };
+                    p.Vae = new string[] { "seedvr2_ema_vae_fp16.safetensors", "ema_vae_fp16.safetensors" };
+                    p.Download = "7B 下载页没提供：要自己找 seedvr2_ema_7b_fp16.safetensors（约 30 GB）。";
+                    break;
+                default:
+                    p.Engine = "relayvsr-x2";
+                    p.Dit = new string[] { "relayvsr_x2_lightx2v_int8_convrot.safetensors", "relayvsr_x2_lightx2v_bf16.safetensors", "relayvsr_x2_lightx2v_fp16.safetensors" };
+                    p.Vae = new string[] { "relayvsr_flash_vae_x2_fp32.safetensors", "relayvsr_flash_vae_x2_bf16.safetensors" };
+                    p.Download = "用下载页「⑤ 下载放大模型 RelayVSR x2」（DiT + Flash VAE 一起下）。";
+                    break;
+            }
+            return p;
+        }
+
+        static long FileLen(string path)
+        {
+            try { return File.Exists(path) ? new FileInfo(path).Length : 0; }
+            catch { return 0; }
+        }
+
+        static string FirstExisting(string dir, string[] names)
+        {
+            if (names == null || !Directory.Exists(dir)) return "";
+            foreach (string n in names)
+            {
+                try
+                {
+                    string f = Path.Combine(dir, n);
+                    if (File.Exists(f)) return f;
+                }
+                catch { }
+            }
+            return "";
+        }
 
         string ApplyNameTemplate(string tpl, RenderJob j)
         {
@@ -919,22 +1061,87 @@ namespace TelaStudio
             }
             outPath = Core.UniquePath(outPath);
 
-            string kind = cboUpscaler.SelectedIndex == 1 ? "relayvsr-x4"
-                : (cboUpscaler.SelectedIndex == 2 ? "seedvr2" : (cboUpscaler.SelectedIndex == 3 ? "seedvr2-7b" : "relayvsr"));
-            string spec = kind;
-            if (spec.StartsWith("relayvsr"))
+            string modelsDir = txtModels == null ? "" : txtModels.Text.Trim();
+            if (modelsDir.Length == 0 || !Directory.Exists(modelsDir))
+            {
+                MessageBox.Show(this, "先设置模型目录（顶部「模型目录」）。\r\n\r\n放大模型放 models\\diffusion_models，VAE 放 models\\vae。", "提示");
+                return;
+            }
+
+            int pick = cboUpscaler.SelectedIndex;
+            UpPreset up = UpscalePreset(pick);
+            string dit = FirstExisting(Path.Combine(modelsDir, "diffusion_models"), up.Dit);
+            if (dit.Length == 0)
+            {
+                string msg = "放大模型没找到。\r\n\r\n目录：" + Path.Combine(modelsDir, "diffusion_models")
+                    + "\r\n需要：" + string.Join(" 或 ", up.Dit) + "\r\n\r\n" + up.Download;
+                Log("放大：缺 " + up.Engine + " 的权重（" + up.Dit[0] + "）");
+                MessageBox.Show(this, msg, "缺放大模型", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            long ditLen = FileLen(dit);
+            if (ditLen < 200L * 1024 * 1024)
+            {
+                string msg = "这个权重是残包，跑不了：\r\n\r\n" + dit + "\r\n只有 "
+                    + (ditLen / 1048576.0).ToString("0.0") + " MB（正常应该是几个 GB）。\r\n\r\n"
+                    + "删掉它重新下，或者把完整的那个文件放进来。";
+                Log("放大：权重是残包（" + Path.GetFileName(dit) + " 只有 " + (ditLen / 1048576.0).ToString("0.0") + " MB）");
+                MessageBox.Show(this, msg, "权重是残包", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            string vae = FirstExisting(Path.Combine(modelsDir, "vae"), up.Vae);
+            if (vae.Length == 0)
+            {
+                string msg = "缺放大用的 VAE，只放 DiT 是跑不起来的（引擎会报 VAE not found）。\r\n\r\n目录："
+                    + Path.Combine(modelsDir, "vae") + "\r\n需要：" + up.Vae[0] + "\r\n\r\n" + up.Download;
+                Log("放大：缺 VAE（" + up.Vae[0] + "）");
+                MessageBox.Show(this, msg, "缺 VAE", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            long vaeLen = FileLen(vae);
+            if (vaeLen < 4L * 1024 * 1024)
+            {
+                string msg = "这个 VAE 是残包：\r\n\r\n" + vae + "\r\n只有 "
+                    + (vaeLen / 1048576.0).ToString("0.0") + " MB。删掉重新下。";
+                Log("放大：VAE 是残包（" + Path.GetFileName(vae) + " 只有 " + (vaeLen / 1048576.0).ToString("0.0") + " MB）");
+                MessageBox.Show(this, msg, "VAE 是残包", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            string spec = up.Engine;
+            if (up.Engine.StartsWith("relayvsr"))
             {
                 if (chkUpDetail.Checked) spec += ":detail=1.0";
                 spec += ":interval=" + (int)numUpInterval.Value;
             }
 
             string vram = numVram.Value > 0 ? ((int)numVram.Value) + "mb" : AutoVramBudget();
-            string args = "render -i \"" + input + "\" --upscaler " + spec
-                + " \"-o\" \"" + outPath + "\""
+            // --models 必须给：render 不像 serve 那样知道模型目录，不给就 "upscaler not found"
+            string args = "render -i \"" + input + "\" --upscaler \"" + spec + "\""
+                + " --models \"" + modelsDir + "\""
+                + " -o \"" + outPath + "\""
                 + (string.IsNullOrEmpty(vram) || vram == "auto" ? "" : " --vram-budget " + vram);
 
-            Log("放大：" + Path.GetFileName(input) + " → " + kind);
+            Log("放大：" + Path.GetFileName(input) + " → " + up.Engine + "（" + Path.GetFileName(dit)
+                + " + " + Path.GetFileName(vae) + "）");
             Log("命令：" + exe + " " + args);
+
+            // 放大走独立 `tela render --upscaler`，而常驻 serve 会占着约 12 GB 显存，
+            // 不先停掉就会在引擎显存预检直接 out of memory（和 RefMod 是同一个坑）。
+            if (serve != null && serve.IsRunning)
+            {
+                Log("放大是独立命令行，先停掉常驻 tela serve（它占着显存）；下次出片会自动重启。");
+                try { serve.Stop(); } catch { }
+                Thread.Sleep(400);
+            }
+            try
+            {
+                System.Diagnostics.Process[] others = System.Diagnostics.Process.GetProcessesByName("tela");
+                if (others.Length > 0)
+                    Log("提醒：系统里还有 " + others.Length + " 个 tela.exe 在占显存，放大可能还是显存不够。");
+            }
+            catch { }
+            int ramLimit = numRamLimit != null && numRamLimit.Value > 0 ? (int)numRamLimit.Value : 0;
 
             cancelRequested = false;
             btnStart.Enabled = false;
@@ -945,6 +1152,7 @@ namespace TelaStudio
             SetStatus("放大中…");
 
             string outFinal = outPath;
+            List<string> lastErrors = new List<string>();
             worker = new Thread(delegate ()
             {
                 try
@@ -961,7 +1169,7 @@ namespace TelaStudio
                         string oldPath = si.EnvironmentVariables["PATH"];
                         si.EnvironmentVariables["PATH"] = ffDir + ";" + (oldPath == null ? "" : oldPath);
                     }
-                    int ram = numRamLimit != null && numRamLimit.Value > 0 ? (int)numRamLimit.Value : Core.AutoRamLimitMb();
+                    int ram = ramLimit > 0 ? ramLimit : Core.AutoRamLimitMb();
                     if (ram > 0) si.EnvironmentVariables["H3_HOST_PIN_LIMIT_MB"] = ram.ToString();
 
                     DataReceivedEventHandler onLine = delegate(object s, DataReceivedEventArgs e)
@@ -969,8 +1177,25 @@ namespace TelaStudio
                         if (e.Data == null) return;
                         string line = e.Data.Trim();
                         if (line.Length == 0) return;
-                        if (line.IndexOf('%') >= 0 || line.IndexOf("step", StringComparison.OrdinalIgnoreCase) >= 0
-                            || line.IndexOf("upscal", StringComparison.OrdinalIgnoreCase) >= 0)
+                        bool isErr = line.IndexOf("tela:", StringComparison.OrdinalIgnoreCase) >= 0
+                            || line.IndexOf("error", StringComparison.OrdinalIgnoreCase) >= 0
+                            || line.IndexOf("fail", StringComparison.OrdinalIgnoreCase) >= 0
+                            || line.IndexOf("not found", StringComparison.OrdinalIgnoreCase) >= 0
+                            || line.IndexOf("invalid", StringComparison.OrdinalIgnoreCase) >= 0
+                            || line.IndexOf("cannot", StringComparison.OrdinalIgnoreCase) >= 0
+                            || line.IndexOf("unsupported", StringComparison.OrdinalIgnoreCase) >= 0;
+                        if (isErr)
+                        {
+                            lock (lastErrors)
+                            {
+                                lastErrors.Add(line.Length > 300 ? line.Substring(0, 300) : line);
+                                if (lastErrors.Count > 4) lastErrors.RemoveAt(0);
+                            }
+                        }
+                        if (isErr || line.IndexOf('%') >= 0 || line.IndexOf("step", StringComparison.OrdinalIgnoreCase) >= 0
+                            || line.IndexOf("upscal", StringComparison.OrdinalIgnoreCase) >= 0
+                            || line.IndexOf("vae", StringComparison.OrdinalIgnoreCase) >= 0
+                            || line.IndexOf("tela:perf", StringComparison.OrdinalIgnoreCase) >= 0)
                             Log("  " + (line.Length > 200 ? line.Substring(0, 200) : line));
                     };
                     using (Process p = new Process())
@@ -993,7 +1218,12 @@ namespace TelaStudio
                     if (cancelRequested) { Finish(false, "已取消放大"); return; }
                     if (!File.Exists(outFinal))
                     {
-                        Finish(false, "放大没出文件（引擎报错见上面日志）");
+                        string why = "";
+                        lock (lastErrors)
+                            if (lastErrors.Count > 0)
+                                why = "\r\n\r\n引擎最后说：" + Environment.NewLine
+                                    + string.Join(Environment.NewLine, lastErrors.ToArray());
+                        Finish(false, "放大没出文件" + why);
                         return;
                     }
                     Log("放大完成：" + outFinal);
