@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.6.0";
+        public const string Version = "0.7.0";
         public const string Title = "大圣Ai · tela-Studio";
         public const string DefaultPort = "8765";
 
@@ -50,7 +50,8 @@ namespace TelaStudio
             }
         }
 
-        /// <summary>模型根目录：程序目录\models 优先，其次上一级，最后作者机器路径。</summary>
+        /// <summary>模型根目录：在程序目录\models、上一级\models、作者机器路径里挑「装有真权重」的那个。
+        /// 不能只判 diffusion_models 存在——下了一半的空壳目录会把真正的模型目录顶掉。</summary>
         public static string DefaultModels
         {
             get
@@ -63,15 +64,51 @@ namespace TelaStudio
                         Path.Combine(AppDir, "..", "models"),
                         @"E:\h3-tela\models",
                     };
+                    string best = "", firstExisting = "";
+                    long bestScore = -1;
                     foreach (string c in cands)
                     {
                         string d = Path.GetFullPath(c);
-                        if (Directory.Exists(Path.Combine(d, "diffusion_models"))) return d;
+                        if (!Directory.Exists(Path.Combine(d, "diffusion_models"))) continue;
+                        if (firstExisting.Length == 0) firstExisting = d;
+                        long score = ModelDirScore(d);
+                        if (score > bestScore) { bestScore = score; best = d; }
                     }
+                    if (bestScore > 0) return best;
+                    if (firstExisting.Length > 0) return firstExisting;
                 }
                 catch { }
                 return Path.Combine(AppDir, "models");
             }
+        }
+
+        /// <summary>
+        /// 模型目录打分：每个像样的 safetensors（≥16 MB）算 1 分，≥1 GB 的再加 100 分。
+        /// 下载中断留下的几 MB 残包不算分，所以空壳目录永远赢不过真目录。
+        /// </summary>
+        public static long ModelDirScore(string dir)
+        {
+            long score = 0;
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return 0;
+            try
+            {
+                string[] subs = { "diffusion_models", "text_encoders", "vae", "loras", "model_patches" };
+                foreach (string sub in subs)
+                {
+                    string d = Path.Combine(dir, sub);
+                    if (!Directory.Exists(d)) continue;
+                    foreach (string f in Directory.GetFiles(d, "*.safetensors"))
+                    {
+                        long len = 0;
+                        try { len = new FileInfo(f).Length; } catch { }
+                        if (len < 16L * 1024 * 1024) continue;
+                        score += 1;
+                        if (len >= 1024L * 1024 * 1024) score += 100;
+                    }
+                }
+            }
+            catch { }
+            return score;
         }
 
         public static string AppDir
@@ -166,6 +203,7 @@ namespace TelaStudio
         public List<string> VigRefs = new List<string>();
 
         public string OutputPath = "";
+        public double SecondsChosen = 0;        // 界面填的原始秒数（UI 线程取好，worker 不碰控件）
         public string Checkpoint = "";          // 空 = 按模式默认
         public string VramBudget = "";          // 空 = auto
         public int RamLimitMb = 0;              // >0 = 给 tela 的常驻内存上限
@@ -202,6 +240,11 @@ namespace TelaStudio
         public string ControlNet = "";          // model_patches 下的文件
         public string Control = "";             // 控制图/视频
         public double ControlStrength = 1.0, ControlStart = 0.0, ControlEnd = 1.0;
+        // 长视频窗口化（UI 状态在 BuildJob 里取好，worker 线程不再跨线程读控件）
+        public bool Wide;
+        public int WinFrames;
+        public int WinOverlap;
+        public string WinBlend = "auto";
     }
 
     /// <summary>分镜里的一个镜头。</summary>
@@ -293,6 +336,20 @@ namespace TelaStudio
             catch { return null; }
         }
 
+        /// <summary>
+        /// 把 JSON 数组统一成 List&lt;object&gt;：顶层数组是 object[]，
+        /// 嵌在对象里的数组（{"shots":[...]} / "ref":[...]）是 ArrayList，只认 object[] 会取空。
+        /// </summary>
+        public static List<object> ToObjectList(object o)
+        {
+            List<object> list = new List<object>();
+            if (o == null || o is string) return list;
+            System.Collections.IEnumerable en = o as System.Collections.IEnumerable;
+            if (en == null) return list;
+            foreach (object x in en) list.Add(x);
+            return list;
+        }
+
         public static string ToJson(object o) { return Json.Serialize(o); }
 
         /// <summary>读 health；不通返回 null。</summary>
@@ -373,9 +430,14 @@ namespace TelaStudio
         {
             if (string.IsNullOrEmpty(msg)) return false;
             string m = msg.ToLowerInvariant();
-            return m.IndexOf("out of memory") >= 0 || m.IndexOf("oom") >= 0
-                || m.IndexOf("cuda error") >= 0 || m.IndexOf("alloc") >= 0
-                || msg.IndexOf("显存") >= 0 || msg.IndexOf("内存") >= 0;
+            // 注意别用裸 "oom"/"内存" 去匹配：'room'、'内存上限' 这类正常文字会误报
+            return m.IndexOf("out of memory") >= 0 || m.IndexOf("outofmemory") >= 0
+                || System.Text.RegularExpressions.Regex.IsMatch(m, @"\boom\b")
+                || m.IndexOf("cuda error") >= 0 || m.IndexOf("cuda out of memory") >= 0
+                || m.IndexOf("allocation failed") >= 0 || m.IndexOf("alloc failed") >= 0
+                || m.IndexOf("failed to allocate") >= 0
+                || msg.IndexOf("显存不足") >= 0 || msg.IndexOf("内存不足") >= 0
+                || msg.IndexOf("显存不够") >= 0 || msg.IndexOf("内存不够") >= 0;
         }
         public static Dictionary<string, object> Sub(Dictionary<string, object> d, string key)
         {
@@ -439,8 +501,10 @@ namespace TelaStudio
         /// <summary>输出文件已存在时加 _2、_3，绝不覆盖。</summary>
         public static string UniquePath(string path)
         {
+            if (string.IsNullOrEmpty(path)) return path;
             if (!File.Exists(path)) return path;
             string dir = Path.GetDirectoryName(path);
+            if (string.IsNullOrEmpty(dir)) dir = ".";
             string stem = Path.GetFileNameWithoutExtension(path);
             string ext = Path.GetExtension(path);
             for (int i = 2; i < 10000; i++)
@@ -580,7 +644,15 @@ namespace TelaStudio
         public static string TelaVersion(string exe)
         {
             if (string.IsNullOrEmpty(exe)) return "";
-            lock (telaVerCache) { string v; if (telaVerCache.TryGetValue(exe, out v)) return v; }
+            // 缓存键带上修改时间：下载页更新引擎会覆盖同一个路径，不带时间会一直显示旧版本
+            string key = exe;
+            try
+            {
+                if (File.Exists(exe))
+                    key = exe + "|" + File.GetLastWriteTimeUtc(exe).Ticks;
+            }
+            catch { }
+            lock (telaVerCache) { string v; if (telaVerCache.TryGetValue(key, out v)) return v; }
             string ver = "";
             try
             {
@@ -600,7 +672,7 @@ namespace TelaStudio
                 }
             }
             catch { }
-            if (ver.Length > 0) lock (telaVerCache) { telaVerCache[exe] = ver; }
+            if (ver.Length > 0) lock (telaVerCache) { telaVerCache[key] = ver; }
             return ver;
         }
 
@@ -686,6 +758,14 @@ namespace TelaStudio
         /// 宽高比 + 百万像素 → 宽高（宽高各对齐 multiple，默认 32）。
         /// 和 ComfyUI 的分辨率选择器一个思路：锚定比例和总像素量，而不是手写两个数。
         /// </summary>
+        /// <summary>百万像素默认值：生视频 1 MP，生图（AI 生图页）16 MP。</summary>
+        public const double DefaultMpVideo = 1.0;
+        public const double DefaultMpImage = 16.0;
+        public static double DefaultMegapixels(string mode)
+        {
+            return mode == "image" ? DefaultMpImage : DefaultMpVideo;
+        }
+
         public static void ResolutionFor(double aspectW, double aspectH, double megapixels, int multiple, out int w, out int h)
         {
             w = 832; h = 480;
@@ -699,6 +779,107 @@ namespace TelaStudio
             hi = Math.Max(multiple, Math.Min(8192, hi));
             w = wi; h = hi;
         }
+
+        /// <summary>读图片分辨率。读不到返回 false。</summary>
+        public static bool ImageSize(string path, out int w, out int h)
+        {
+            w = 0; h = 0;
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return false;
+            try
+            {
+                using (System.Drawing.Image im = System.Drawing.Image.FromFile(path))
+                {
+                    w = im.Width; h = im.Height;
+                }
+            }
+            catch { }
+            return w > 0 && h > 0;
+        }
+
+        /// <summary>按给定宽高比、当前总像素量算输出尺寸（对齐 32）。</summary>
+        public static void FitAspect(int srcW, int srcH, double megapixels, out int w, out int h)
+        {
+            w = 832; h = 480;
+            if (srcW <= 0 || srcH <= 0 || megapixels <= 0) return;
+            ResolutionFor(srcW, srcH, megapixels, 32, out w, out h);
+        }
+
+        /// <summary>
+        /// 0.5.20 的 HTTP 接口里 controlnet 只收「裸模型名」（不能带路径分隔符），
+        /// 引擎只在 models\model_patches 下找。所以外部路径要先硬链接/复制进去，再传文件名。
+        /// 返回裸文件名（失败返回空串），note 是给日志的说明。
+        /// </summary>
+        public static string LinkIntoModelPatches(string file, string modelsDir, out string note)
+        {
+            note = "";
+            if (string.IsNullOrEmpty(file) || !File.Exists(file)) return "";
+            string dir = Path.Combine(modelsDir, "model_patches");
+            string name = Path.GetFileName(file);
+            string dst = Path.Combine(dir, name);
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string fullSrc = Path.GetFullPath(file);
+                string fullDst = Path.GetFullPath(dst);
+                if (string.Equals(fullSrc, fullDst, StringComparison.OrdinalIgnoreCase)) return name;
+                if (File.Exists(dst))
+                {
+                    try { if (new FileInfo(dst).Length == new FileInfo(fullSrc).Length) return name; }
+                    catch { }
+                }
+                bool linked = CreateHardLink(fullDst, fullSrc, IntPtr.Zero);
+                if (!linked)
+                {
+                    File.Copy(fullSrc, dst, true);
+                    note = "ControlNet 模型已复制到 " + dst + "（HTTP 接口只认 model_patches 里的裸文件名）";
+                }
+                else
+                {
+                    note = "ControlNet 模型已硬链接到 " + dst;
+                }
+                return name;
+            }
+            catch (Exception ex)
+            {
+                note = "ControlNet 模型放不进 model_patches：" + ex.Message;
+                return "";
+            }
+        }
+
+        /// <summary>同盘硬链接（不占双份空间），跨盘或失败时退回复制。成功返回 true。</summary>
+        public static bool LinkOrCopy(string src, string dst)
+        {
+            long wantLen = -1;
+            bool copied = false;
+            try
+            {
+                if (string.IsNullOrEmpty(src) || !File.Exists(src)) return false;
+                wantLen = new FileInfo(src).Length;
+                string s = Path.GetFullPath(src), d = Path.GetFullPath(dst);
+                if (string.Equals(s, d, StringComparison.OrdinalIgnoreCase)) return true;
+                string dir = Path.GetDirectoryName(d);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                if (File.Exists(d)) File.Delete(d);
+                if (CreateHardLink(d, s, IntPtr.Zero)) return true;
+                copied = true;
+                File.Copy(s, d, true);
+                return true;
+            }
+            catch
+            {
+                // 复制到一半失败会留下半截模型：删掉，别让它被当成完整文件
+                try
+                {
+                    if (copied && File.Exists(dst) && (wantLen < 0 || new FileInfo(dst).Length != wantLen))
+                        File.Delete(dst);
+                }
+                catch { }
+                return false;
+            }
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        static extern bool CreateHardLink(string lpFileName, string lpExistingFileName, IntPtr reserved);
 
         /// <summary>
         /// pi-H3 的 DWD 适配器不是普通 LoRA：它自带整套 DiT 权重覆盖，
