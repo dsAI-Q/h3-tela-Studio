@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public class RefModDialog : Form
     {
-        string telaExe, modelsDir;
+        string telaExe, modelsDir, vramBudget;
         ListBox lst;
         TextBox txtName;
         ComboBox cboDtype;
@@ -29,10 +29,11 @@ namespace TelaStudio
         /// <summary>成功生成后的完整路径。</summary>
         public string BuiltPath = "";
 
-        public RefModDialog(string tela, string models)
+        public RefModDialog(string tela, string models, string vram = "")
         {
             telaExe = tela ?? "";
             modelsDir = models ?? "";
+            vramBudget = vram ?? "";
 
             Text = "生成 RefMod（把参考图固化成角色调制）";
             ClientSize = new Size(720, 560);
@@ -130,12 +131,22 @@ namespace TelaStudio
             txtLog.ForeColor = Color.FromArgb(210, 235, 235);
             txtLog.Font = new Font("Consolas", 9f);
             Controls.Add(txtLog);
+            DarkScroll.Attach(txtLog);
 
             btnClose = new Button();
             btnClose.Text = "关闭";
             btnClose.SetBounds(618, 514, 90, 32);
             btnClose.Click += delegate { Close(); };
             Controls.Add(btnClose);
+            // 生成期间别让窗口被 X 关掉：后台 tela refmod 还在跑，关了看不见结果也停不下来
+            FormClosing += delegate(object s, FormClosingEventArgs e)
+            {
+                if (busy)
+                {
+                    e.Cancel = true;
+                    Log("正在生成 RefMod，请等它完成（完成后可以关闭）…");
+                }
+            };
 
             Log("说明：RefMod = 把参考图编码成可复用的「角色调制」文件（v1~v5 格式）。");
             Log("好处：不用每次重编码参考图，能和局部重绘/长视频叠加；坏处：换角色要重新生成一个。");
@@ -166,10 +177,13 @@ namespace TelaStudio
             foreach (char c in name)
                 if (c > 127) { Log("名字只能用英文/数字（中文名 tela 读不了）"); return; }
             if (name.Length == 0) { Log("名字不能为空"); return; }
+            if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Contains(".."))
+            { Log("名字里有不能做文件名的字符（如 \\ / : * ? \" < > |），换一个"); return; }
 
             busy = true;
             btnBuild.Enabled = false;
             string dtype = cboDtype.SelectedItem.ToString();
+            string strengthText = numStrength.Value.ToString("0.00");   // 控件值在 UI 线程取好，别让子线程读
 
             worker = new Thread(delegate ()
             {
@@ -188,6 +202,7 @@ namespace TelaStudio
                     args.Append(" -o \"").Append(name).Append("\"");
                     args.Append(" --models \"").Append(modelsDir).Append("\"");
                     args.Append(" --dtype ").Append(dtype);
+                    if (vramBudget.Length > 0) args.Append(" --vram-budget \"").Append(vramBudget).Append("\"");
 
                     Log("运行：tela " + args.ToString().Substring(6));
                     DateTime t0 = DateTime.Now;
@@ -202,12 +217,17 @@ namespace TelaStudio
                         BuiltName = name;
                         BuiltPath = path;
                         Log("完成：" + path + "（" + (new FileInfo(path).Length / 1024) + " KB，" + sec.ToString("0.0") + " 秒）");
-                        Log("回到 Ref2VA 页选「" + name + "」，强度用 " + numStrength.Value.ToString("0.00"));
+                        Log("回到 Ref2VA 页选「" + name + "」，强度用 " + strengthText);
                         try { BeginInvoke((Action)delegate { lblState.ForeColor = Color.FromArgb(20, 110, 60); lblState.Text = "已生成：" + name + "（可以关了）"; }); } catch { }
                     }
                     else
                     {
-                        Log("失败（退出码 " + code + "）。常见原因：参考图路径含中文、磁盘满、名字已存在。");
+                        string hint = "常见原因：参考图路径含中文、磁盘满、名字已存在。";
+                        if (output.IndexOf("out of memory", StringComparison.OrdinalIgnoreCase) >= 0
+                            || output.IndexOf("preflight", StringComparison.OrdinalIgnoreCase) >= 0)
+                            hint = "显存不够：别的程序或另一个 tela 进程占着显存。关掉占显存的程序、等出片任务跑完再试，"
+                                 + "或在主界面把「显存预算」调低。";
+                        Log("失败（退出码 " + code + "）。" + hint);
                         try { BeginInvoke((Action)delegate { lblState.ForeColor = Color.FromArgb(190, 40, 40); lblState.Text = "生成失败，看下面日志"; }); } catch { }
                     }
                     foreach (string t in tempRefs) { try { if (File.Exists(t)) File.Delete(t); } catch { } }
@@ -225,9 +245,10 @@ namespace TelaStudio
 
         public void Log(string s)
         {
-            if (InvokeRequired) { BeginInvoke((Action)delegate { Log(s); }); return; }
+            if (IsDisposed || Disposing) return;
             try
             {
+                if (InvokeRequired) { BeginInvoke((Action)delegate { Log(s); }); return; }
                 txtLog.AppendText("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + s + Environment.NewLine);
                 txtLog.SelectionStart = txtLog.TextLength;
                 txtLog.ScrollToCaret();
