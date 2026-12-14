@@ -528,6 +528,17 @@ namespace TelaStudio
             EnvFixer.ApplyVideoRotation(0, ref rotW, ref rotH);
             Check(rotW == 832 && rotH == 480, "没有旋转元数据时宽高不变");
 
+            // ---------- nvidia-smi 新老输出都要能挑对 tela 包 ----------
+            string pickWhy;
+            Check(ModelDownloadForm.PickTelaAsset(
+                "| NVIDIA-SMI 616.92   KMD Version: 616.92   CUDA UMD Version: 13.4 |", out pickWhy)
+                == "tela-windows-x86_64-cu134.zip", "CUDA UMD Version: 13.4 选 cu134");
+            Check(ModelDownloadForm.PickTelaAsset(
+                "| NVIDIA-SMI 570.86   Driver Version: 570.86   CUDA Version: 12.8 |", out pickWhy)
+                == "tela-windows-x86_64-cu128.zip", "CUDA Version: 12.8 选 cu128");
+            Check(ModelDownloadForm.PickTelaAsset("no cuda info here", out pickWhy)
+                == "tela-windows-x86_64-cu128.zip", "读不到版本时回退 cu128");
+
             Console.WriteLine("--------------------------------");
             Console.WriteLine("通过 " + pass + " 项，失败 " + fail + " 项");
             if (fail > 0)
