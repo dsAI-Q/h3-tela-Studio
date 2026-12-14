@@ -25,10 +25,36 @@ namespace TelaStudio
         // tela 程序包：0.5.20 起 Windows 分 cu128 / cu134，按驱动 CUDA 版本自动选
         const string TelaRepo = "https://github.com/sfumato-ai/tela/releases/latest/download/";
 
-        /// <summary>按 nvidia-smi 的 CUDA 版本选包：13.x → cu134（476 MB），否则 cu128（600 MB）。</summary>
-        string ChooseTelaAsset(out string why)
+        /// <summary>从 nvidia-smi 输出挑包：CUDA 13.x → cu134（约 476 MB），否则 cu128（约 600 MB）。
+        /// 新驱动头部写的是 "CUDA UMD Version: 13.4"（没有 "CUDA Version:"），两种都要认。</summary>
+        public static string PickTelaAsset(string smiOutput, out string why)
         {
             why = "";
+            if (!string.IsNullOrEmpty(smiOutput))
+            {
+                System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(
+                    smiOutput, @"CUDA(?:\s+UMD)?\s+Version:\s*(\d+)\.(\d+)",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (m.Success)
+                {
+                    int major;
+                    int.TryParse(m.Groups[1].Value, out major);
+                    string ver = m.Groups[1].Value + "." + m.Groups[2].Value;
+                    if (major >= 13)
+                    {
+                        why = "驱动 CUDA " + ver + " → cu134（L2 缓存优化）";
+                        return "tela-windows-x86_64-cu134.zip";
+                    }
+                    why = "驱动 CUDA " + ver + " → cu128";
+                    return "tela-windows-x86_64-cu128.zip";
+                }
+            }
+            why = "读不到 nvidia-smi 的 CUDA 版本 → 默认 cu128（驱动 R570+ 可用）";
+            return "tela-windows-x86_64-cu128.zip";
+        }
+
+        string ChooseTelaAsset(out string why)
+        {
             try
             {
                 string smi = FindNvidiaSmi();
@@ -42,25 +68,12 @@ namespace TelaStudio
                     {
                         string outp = p.StandardOutput.ReadToEnd();
                         try { p.WaitForExit(5000); } catch { }
-                        System.Text.RegularExpressions.Match m =
-                            System.Text.RegularExpressions.Regex.Match(outp, @"CUDA Version:\s*(\d+)\.(\d+)");
-                        if (m.Success)
-                        {
-                            int major = int.Parse(m.Groups[1].Value);
-                            if (major >= 13)
-                            {
-                                why = "驱动 CUDA " + m.Groups[1].Value + "." + m.Groups[2].Value + " → cu134（L2 缓存优化）";
-                                return "tela-windows-x86_64-cu134.zip";
-                            }
-                            why = "驱动 CUDA " + m.Groups[1].Value + "." + m.Groups[2].Value + " → cu128";
-                            return "tela-windows-x86_64-cu128.zip";
-                        }
+                        return PickTelaAsset(outp, out why);
                     }
                 }
             }
             catch { }
-            why = "读不到 nvidia-smi 的 CUDA 版本 → 默认 cu128（驱动 R570+ 可用）";
-            return "tela-windows-x86_64-cu128.zip";
+            return PickTelaAsset("", out why);
         }
 
         static string FindNvidiaSmi()
@@ -395,9 +408,23 @@ namespace TelaStudio
         void StartTela()
         {
             if (worker != null && worker.IsAlive) return;
+            string root = txtDir.Text.Trim();
+            if (root.Length == 0) { Log("先把安装目录填上"); return; }
+            string existingExe = Path.Combine(root, "tela", "bin", "tela.exe");
+            if (File.Exists(existingExe))
+            {
+                string ver = Core.TelaVersion(existingExe);
+                string cu = Core.EngineCudaVariant(existingExe);
+                DialogResult r = MessageBox.Show(this,
+                    "安装目录里已经有 tela 引擎"
+                    + (ver.Length > 0 ? "（tela " + ver + (cu.Length > 0 ? "，" + cu : "") + "）" : "") + "：\r\n\r\n"
+                    + existingExe + "\r\n\r\n"
+                    + "点「是」重新下载最新版并覆盖它；点「否」取消，直接用现有引擎即可。",
+                    "已有 tela 引擎", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (r != DialogResult.Yes) return;
+            }
             cancel = false;
             Busy(true);
-            string root = txtDir.Text.Trim();
             worker = new Thread(delegate ()
             {
                 try
