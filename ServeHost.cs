@@ -149,10 +149,20 @@ namespace TelaStudio
                 log("文本编码器：" + Path.GetFileName(TextEncoder) + (string.IsNullOrEmpty(PlatoKey) ? "" : "　+ Plato Key " + Path.GetFileName(PlatoKey)));
         }
 
+        readonly object logLock = new object();
+
         void AppendLog(string line)
         {
-            try { File.AppendAllText(LogPath, line + Environment.NewLine, System.Text.Encoding.UTF8); }
-            catch { }
+            // stdout / stderr 两个线程同时写同一个文件：不加锁会互相打断、丢行；
+            // 日志是出错时唯一的证据，不能丢
+            lock (logLock)
+            {
+                for (int attempt = 0; attempt < 3; attempt++)
+                {
+                    try { File.AppendAllText(LogPath, line + Environment.NewLine, System.Text.Encoding.UTF8); return; }
+                    catch { Thread.Sleep(10); }
+                }
+            }
         }
 
         /// <summary>轮询 /health 直到 ready。返回是否成功。</summary>
@@ -205,14 +215,21 @@ namespace TelaStudio
         /// <summary>读 serve 日志最后几行（给界面显示）。</summary>
         public string TailLog(int lines)
         {
-            try
+            lock (logLock)
             {
-                if (!File.Exists(LogPath)) return "";
-                string[] all = File.ReadAllLines(LogPath);
-                int start = Math.Max(0, all.Length - lines);
-                return string.Join(Environment.NewLine, all, start, all.Length - start);
+                for (int attempt = 0; attempt < 3; attempt++)
+                {
+                    try
+                    {
+                        if (!File.Exists(LogPath)) return "";
+                        string[] all = File.ReadAllLines(LogPath);
+                        int start = Math.Max(0, all.Length - lines);
+                        return string.Join(Environment.NewLine, all, start, all.Length - start);
+                    }
+                    catch { Thread.Sleep(10); }
+                }
+                return "";
             }
-            catch { return ""; }
         }
     }
 }
