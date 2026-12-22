@@ -468,11 +468,11 @@ namespace TelaStudio
             {
                 if (Core.VersionAtLeast(lf.TelaVersion, AppInfo.EngineMin))
                     r.Items.Add(new EnvItem("tela 版本", EnvState.Ok,
-                        lf.TelaVersion + "（本工具按 " + AppInfo.EngineMin + " 适配：省内存/放大/ControlNet 全支持）", EnvFix.None));
+                        lf.TelaVersion + "（本工具按 " + AppInfo.EngineMin + " 适配：原生多镜/实时预览/配方下载/省内存/放大/ControlNet 全支持）", EnvFix.None));
                 else if (Core.VersionAtLeast(lf.TelaVersion, "0.4.24"))
                     r.Items.Add(new EnvItem("tela 版本", EnvState.Warn,
-                        lf.TelaVersion + "：基础出片正常，但没有 " + AppInfo.EngineMin
-                        + " 的省内存（Plato Key/GPU 节流）、放大、ControlNet；"
+                        lf.TelaVersion + "：基础出片正常，但没有 0.5.20 起的省内存（Plato Key/GPU 节流）、放大、ControlNet，"
+                        + "也没有 " + AppInfo.EngineMin + " 的原生多镜、实时预览、配方下载；"
                         + "对应项目在界面上会自动置灰。要全功能用「下载…」→① 装最新版", EnvFix.Tela));
                 else
                     r.Items.Add(new EnvItem("tela 版本", EnvState.Warn,
@@ -590,30 +590,40 @@ namespace TelaStudio
                 r.Items.Add(new EnvItem("模型：主权重", EnvState.Fail,
                     "没找到 diffusion_models\\*int4.safetensors；用「下载…」→② 下三个模式（约 36 GB）", EnvFix.Models));
 
-            bool teOk = lf.TextEncoder || B(Sub(doc, "models"), "text_encoder");
+            // 0.5.26 起 doctor 的 models 下是名字数组（text_encoders / vaes / loras），
+            // 老引擎还是布尔字段（text_encoder / video_vae_enc / audio_vae / image_vae），两种都认。
+            Dictionary<string, object> models = Sub(doc, "models");
+            List<string> docVaes = Names(models, "vaes");
+            bool teOk = lf.TextEncoder || B(models, "text_encoder") || Names(models, "text_encoders").Count > 0;
             if (teOk)
                 r.Items.Add(new EnvItem("模型：文本编码器", EnvState.Ok, "qwen3vl 已就位", EnvFix.None));
             else
                 r.Items.Add(new EnvItem("模型：文本编码器", EnvState.Fail,
                     "缺 text_encoders\\*.safetensors；装了 ComfyUI 的话可以用目录联接复用，省 25 GB", EnvFix.Models));
 
-            bool vvOk = lf.VideoVae;
-            if (gpu != null) vvOk = vvOk || (B(Sub(doc, "models"), "video_vae_enc") && B(Sub(doc, "models"), "video_vae_dec"));
+            bool vvOk = lf.VideoVae || HasVaeKind(docVaes, "video");
+            if (gpu != null) vvOk = vvOk || (B(models, "video_vae_enc") && B(models, "video_vae_dec"));
             if (vvOk)
                 r.Items.Add(new EnvItem("模型：视频 VAE", EnvState.Ok, "编解码器都在", EnvFix.None));
             else
                 r.Items.Add(new EnvItem("模型：视频 VAE", EnvState.Fail,
                     "缺 vae\\minimax_h3_video_vae_int8_convrot.safetensors", EnvFix.Models));
 
-            bool avOk = lf.AudioVae || B(Sub(doc, "models"), "audio_vae");
+            bool avOk = lf.AudioVae || B(models, "audio_vae") || HasVaeKind(docVaes, "audio");
             if (avOk)
                 r.Items.Add(new EnvItem("模型：音频 VAE", EnvState.Ok, "能生成声音", EnvFix.None));
             else
                 r.Items.Add(new EnvItem("模型：音频 VAE", EnvState.Warn,
                     "缺 audio_vae，视频没有声音（画面能生成）", EnvFix.Models));
 
-            bool ivOk = lf.ImageVae ||
-                        (Sub(doc, "models") != null && S(Sub(doc, "models"), "image_vae").Length > 0);
+            bool ivOk = lf.ImageVae || HasVaeKind(docVaes, "image") ||
+                        (models != null && S(models, "image_vae").Length > 0);
+
+            // 引擎自己说缺什么（0.5.26 的 doctor 会给 missing_components），直接告诉用户
+            List<string> missing = Names(models, "missing_components");
+            if (missing.Count > 0)
+                r.Items.Add(new EnvItem("模型：引擎报告缺件", EnvState.Warn,
+                    "tela 自己说还缺：" + string.Join("、", missing.ToArray()), EnvFix.Models));
             if (ivOk)
                 r.Items.Add(new EnvItem("模型：2D 图片 VAE", EnvState.Ok, "AI 生图（静帧）可用", EnvFix.None));
             else
@@ -687,6 +697,48 @@ namespace TelaStudio
             if (code == 5)
                 return "tela 启动失败：没有执行权限（拒绝访问）";
             return "tela 启动失败（错误码 " + code + "）：" + msg;
+        }
+
+        /// <summary>
+        /// doctor 里某个数组字段的名字列表。0.5.26 起 models.vaes / text_encoders / loras / missing_components
+        /// 都是数组（元素是字符串，老版本或个别字段可能是带 name 的对象），两种都认。
+        /// </summary>
+        public static List<string> Names(Dictionary<string, object> d, string key)
+        {
+            List<string> list = new List<string>();
+            if (d == null || !d.ContainsKey(key) || d[key] == null) return list;
+            System.Collections.IEnumerable en = d[key] as System.Collections.IEnumerable;
+            if (en == null) return list;
+            foreach (object o in en)
+            {
+                if (o == null) continue;
+                string s = o as string;
+                if (s == null)
+                {
+                    Dictionary<string, object> item = o as Dictionary<string, object>;
+                    if (item != null) s = S(item, "name");
+                }
+                if (!string.IsNullOrEmpty(s)) list.Add(s);
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// 按用途认 VAE 名字（video / audio / image）。
+        /// 必须按用途认：flux / relayvsr / ema_vae 这些别的用途的 vae 不能当视频 VAE，
+        /// 否则真缺主视频 VAE 时也报「正常」。
+        /// </summary>
+        public static bool HasVaeKind(List<string> names, string kind)
+        {
+            if (names == null) return false;
+            foreach (string raw in names)
+            {
+                string s = (raw ?? "").ToLowerInvariant();
+                if (kind == "audio" && (s.IndexOf("audio_vae") >= 0 || s.IndexOf("audio") >= 0)) return true;
+                if (kind == "image" && s.IndexOf("image_vae") >= 0) return true;
+                if (kind == "video" && s.IndexOf("video_vae") >= 0) return true;
+            }
+            return false;
         }
 
         public static Dictionary<string, object> Sub(Dictionary<string, object> d, string key)

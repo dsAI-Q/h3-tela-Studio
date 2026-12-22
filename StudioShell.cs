@@ -28,6 +28,10 @@ namespace TelaStudio
         ComboBox cboTextEnc, cboPlatoKey, cboStepCache, cboRefScale, cboPixFmt, cboSparkReblock;
         NumericUpDown numGpuLimit, numStepThresh;
         CheckBox chkSwigluOff, chkPromptOnly;
+        // tela 0.5.26 新增（老引擎上自动置灰，不会发出去被当成未知参数）
+        ComboBox cboSpectral, cboVideoCodec;
+        NumericUpDown numIdleUnload;
+        CheckBox chkStartFree, chkPreview;
         TextBox txtPins, txtAudioWin, txtNameTemplate;
         Label lblAdvEngine;
 
@@ -61,9 +65,10 @@ namespace TelaStudio
 
             string[] names = new string[] {
                 "多模态参考 Ref2VA", "首尾帧 FL2VA", "AI 生图", "视频改写 Viggle",
-                "放大 Upscale", "控制 ControlNet", "分镜 Storyboard", "高级选项"
+                "放大 Upscale", "控制 ControlNet", "分镜 Storyboard", "高级选项",
+                "预设中心", "生成记录", "素材库", "队列与画廊", "MCP 服务"
             };
-            string[] icons = new string[] { "◈", "▣", "✎", "▤", "⤢", "⌗", "☰", "⚙" };
+            string[] icons = new string[] { "◈", "▣", "✎", "▤", "⤢", "⌗", "☰", "⚙", "★", "◷", "▤", "▦", "⇄" };
             // 导航顺序 ≠ TabPages 顺序（局部重绘隐藏、新页随后追加），必须按页对象绑定
             navPages.Clear();
             navPages.Add(tabRef);
@@ -74,6 +79,11 @@ namespace TelaStudio
             navPages.Add(tabControl);
             navPages.Add(tabBoard);
             navPages.Add(tabAdv);
+            navPages.Add(tabPreset);
+            navPages.Add(tabHistory);
+            navPages.Add(tabAssets);
+            navPages.Add(tabQueue);
+            navPages.Add(tabMcp);
             for (int i = 0; i < names.Length; i++)
             {
                 int idx = i;
@@ -457,6 +467,11 @@ namespace TelaStudio
             BuildUpscaleTab();
             BuildControlTab();
             BuildAdvTab();
+            BuildPresetTab();
+            BuildHistoryTab();
+            BuildAssetsTab();
+            BuildQueueTab();
+            BuildMcpTab();
         }
 
         void BuildUpscaleTab()
@@ -650,8 +665,19 @@ namespace TelaStudio
 
             Label t = new Label();
             t.Text = "省内存 / 提速 / 参考策略。没把握就保持默认，默认等价于「不改引擎行为」。";
-            t.SetBounds(12, 8, 960, 20);
+            t.SetBounds(12, 8, 840, 20);
             tabAdv.Controls.Add(t);
+
+            Button bPull = new Button();
+            bPull.Text = "配方下载（tela pull）";
+            bPull.SetBounds(866, 5, 140, 26);
+            bPull.Click += delegate
+            {
+                string ex = txtTela == null ? "" : txtTela.Text.Trim();
+                if (!File.Exists(ex)) { MessageBox.Show(this, "先在顶部选好 tela.exe", "提示"); return; }
+                using (PullDialog d = new PullDialog(ex, txtModels == null ? "" : txtModels.Text.Trim())) d.ShowDialog(this);
+            };
+            tabAdv.Controls.Add(bPull);
 
             Label a1 = new Label(); a1.Text = "文本编码器"; a1.SetBounds(12, 40, 90, 20);
             tabAdv.Controls.Add(a1);
@@ -720,7 +746,8 @@ namespace TelaStudio
             cboStepCache = new ComboBox();
             cboStepCache.SetBounds(308, 128, 90, 24);
             cboStepCache.DropDownStyle = ComboBoxStyle.DropDownList;
-            cboStepCache.Items.AddRange(new object[] { "关闭", "tea", "reuse", "taylor" });
+            // liteca 是 0.5.26 新增的档：给 10 步以上的确定性 ODE（如 euler）用，不用调阈值
+            cboStepCache.Items.AddRange(new object[] { "关闭", "tea", "reuse", "taylor", "liteca" });
             cboStepCache.SelectedIndex = 0;
             tabAdv.Controls.Add(cboStepCache);
 
@@ -780,18 +807,59 @@ namespace TelaStudio
             txtNameTemplate.Text = "";
             tabAdv.Controls.Add(txtNameTemplate);
             Label n2 = new Label(); n2.Text = "如 %date%_%prompt%_s%seed%（留空=默认）"; n2.ForeColor = Color.Gray;
-            n2.SetBounds(612, 232, 360, 20);
+            n2.SetBounds(612, 232, 214, 20);
             tabAdv.Controls.Add(n2);
+
+            Label v1 = new Label(); v1.Text = "视频编码器"; v1.SetBounds(832, 232, 66, 20);
+            tabAdv.Controls.Add(v1);
+            cboVideoCodec = new ComboBox();
+            cboVideoCodec.SetBounds(902, 230, 104, 24);
+            cboVideoCodec.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboVideoCodec.Items.AddRange(new object[] { "默认 x264", "nvenc 显卡", "auto" });
+            cboVideoCodec.SelectedIndex = 0;
+            tabAdv.Controls.Add(cboVideoCodec);
+
+            // ---- tela 0.5.26 一行：频谱扩散 / 启动不加载 / 空闲释放 / 实时预览 ----
+            Label s1 = new Label(); s1.Text = "频谱扩散"; s1.SetBounds(12, 264, 70, 20);
+            tabAdv.Controls.Add(s1);
+            cboSpectral = new ComboBox();
+            cboSpectral.SetBounds(86, 262, 152, 24);
+            cboSpectral.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboSpectral.Items.AddRange(new object[] { "默认（关）", "on 细节全保留", "speed 省时" });
+            cboSpectral.SelectedIndex = 0;
+            tabAdv.Controls.Add(cboSpectral);
+
+            chkStartFree = new CheckBox();
+            chkStartFree.Text = "启动不加载权重";
+            chkStartFree.SetBounds(250, 262, 116, 24);
+            tabAdv.Controls.Add(chkStartFree);
+
+            chkPreview = new CheckBox();
+            chkPreview.Text = "实时预览";
+            chkPreview.SetBounds(372, 262, 86, 24);
+            chkPreview.Checked = true;   // 默认开启：视频采样过程画面显示在右下预览框
+            tabAdv.Controls.Add(chkPreview);
+
+            Label u1 = new Label(); u1.Text = "空闲释放显存"; u1.SetBounds(466, 264, 90, 20);
+            tabAdv.Controls.Add(u1);
+            numIdleUnload = new NumericUpDown();
+            numIdleUnload.SetBounds(560, 262, 72, 24);
+            numIdleUnload.Minimum = 0; numIdleUnload.Maximum = 31536000; numIdleUnload.Value = 0;
+            numIdleUnload.Increment = 60;
+            tabAdv.Controls.Add(numIdleUnload);
+            Label u2 = new Label(); u2.Text = "秒（0=不释放；跑完自动腾显存）"; u2.ForeColor = Color.Gray;
+            u2.SetBounds(636, 264, 360, 20);
+            tabAdv.Controls.Add(u2);
 
             lblAdvEngine = new Label();
             lblAdvEngine.ForeColor = Color.FromArgb(20, 110, 60);
-            lblAdvEngine.SetBounds(12, 268, 960, 20);
+            lblAdvEngine.SetBounds(12, 294, 990, 20);
             tabAdv.Controls.Add(lblAdvEngine);
 
             Label tail = new Label();
             tail.ForeColor = Color.Gray;
-            tail.SetBounds(12, 292, 960, 40);
-            tail.Text = "引擎能力按版本自动判断：0.5.20 以下的引擎不支持的项目会在开跑前直接提示，不会跑到一半才失败。";
+            tail.SetBounds(12, 316, 990, 20);
+            tail.Text = "引擎能力按版本自动判断：不支持的项会置灰并在开跑前说清楚，不会跑到一半才失败。";
             tabAdv.Controls.Add(tail);
         }
 
@@ -929,11 +997,26 @@ namespace TelaStudio
             bool adv = Core.EngineHasFlag(exe, "--gpu-limit");
             bool up = Core.EngineHasFlag(exe, "--upscaler");
             bool cn = Core.EngineHasFlag(exe, "--controlnet");
+            // 0.5.26 的新开关按版本号判断（帮助文本里不一定列全）
+            bool is526 = Core.VersionAtLeast(ver, "0.5.26");
             lblAdvEngine.Text = "当前引擎：" + (ver.Length > 0 ? "tela " + ver : "未检测")
                 + (cu.Length > 0 ? "（" + cu + "）" : "")
                 + "　省内存参数：" + (adv ? "支持" : "不支持")
                 + "　放大：" + (up ? "支持" : "不支持")
-                + "　ControlNet：" + (cn ? "支持" : "不支持");
+                + "　ControlNet：" + (cn ? "支持" : "不支持")
+                + "　0.5.26 新能力：" + (is526 ? "支持" : "不支持（已置灰）");
+            // 0.5.26 才有的开关：老引擎传过去会被当成未知参数，直接置灰更省事
+            if (cboSpectral != null) cboSpectral.Enabled = is526;
+            if (cboVideoCodec != null) cboVideoCodec.Enabled = is526;
+            if (numIdleUnload != null) numIdleUnload.Enabled = is526;
+            if (chkStartFree != null) chkStartFree.Enabled = is526;
+            if (chkPreview != null) chkPreview.Enabled = is526;
+            if (cboStepCache != null && !is526 && cboStepCache.Items.Contains("liteca"))
+            {
+                if (cboStepCache.SelectedItem != null && cboStepCache.SelectedItem.ToString() == "liteca") cboStepCache.SelectedIndex = 0;
+                cboStepCache.Items.Remove("liteca");
+            }
+            else if (cboStepCache != null && is526 && !cboStepCache.Items.Contains("liteca")) cboStepCache.Items.Add("liteca");
             if (btnUpscaleStart != null) btnUpscaleStart.Enabled = up || ver.Length == 0;
             // 用户换了引擎路径后 Plato Key 下拉的可用状态也要跟着变（RefreshEncoders 只在启动/换模型目录时跑）
             if (cboPlatoKey != null && cboPlatoKey.Items.Count > 0)

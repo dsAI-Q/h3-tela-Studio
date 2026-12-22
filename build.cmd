@@ -18,7 +18,10 @@ if not exist "%CSC%" (
   /resource:qr_comfy.png,qr_comfy.png ^
   /r:System.dll /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll ^
   /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Management.dll ^
-  H3Tela.cs ServeHost.cs MainForm.cs StudioShell.cs StudioLook.cs StudioLayout.cs ModelDownloadForm.cs EnvCheck.cs EnvForm.cs MaskDialog.cs RefModDialog.cs SelfTest.cs LoraDialog.cs PlatoKey.cs PlatoKeyForm.cs Program.cs
+  H3Tela.cs ServeHost.cs MainForm.cs StudioShell.cs StudioLook.cs StudioLayout.cs ModelDownloadForm.cs EnvCheck.cs EnvForm.cs MaskDialog.cs RefModDialog.cs SelfTest.cs LoraDialog.cs PlatoKey.cs PlatoKeyForm.cs Program.cs ^
+  StudioPreview.cs StudioShots.cs PullDialog.cs PresetStore.cs OutputGallery.cs McpServer.cs ^
+  SettingsStore.cs AssetLibrary.cs HistoryStore.cs StudioSettings.cs StudioAssetsPage.cs StudioHistoryPage.cs ^
+  StudioPresetPage.cs StudioQueuePage.cs StudioMcpPage.cs
 
 if errorlevel 1 (
   echo BUILD FAILED

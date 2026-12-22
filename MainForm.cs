@@ -33,6 +33,7 @@ namespace TelaStudio
         TextBox txtBoardPrompt, txtBoardFirst;
         NumericUpDown numShotSec;
         CheckBox chkShotChain;
+        CheckBox chkNativeShots;   // 分镜走命令行原生多镜（tela render --shots）
         ComboBox cboShotRefMod;
         Button btnShotAdd, btnShotDup, btnShotDel, btnShotUp, btnShotDown, btnShotExport;
         Button btnShotRefAdd, btnShotRefClear, btnShotApply;
@@ -66,6 +67,10 @@ namespace TelaStudio
         // 百万像素：生视频 / 生图两组各自记住一个值（默认 1 / 16）
         decimal mpVideo = (decimal)Core.DefaultMpVideo, mpImage = (decimal)Core.DefaultMpImage;
         string mpGroup = "video";
+        // 最近一次停留的生成页（ref2va/fl2va/image/viggle/inpaint/board）。
+        // 「队列与画廊」页的「加入队列」要取生成页参数，但点按钮时当前页是 queue，
+        // 所以记住离开前的生成页，点击时临时切回去拍参数快照再切回来。
+        string lastGenMode = "ref2va";
         // 多 LoRA：主下拉是第 1 个（强度 1.0），这里存第 2~5 个
         Button btnMoreLoras;
         List<LoraPick> extraLoras = new List<LoraPick>();
@@ -122,6 +127,8 @@ namespace TelaStudio
         public string[] AutoVigRefs;
         public string AutoVigPins = "";
         public bool AutoVigEdit;
+        // 无人值守队列测试：--mode queue --queue-count N（0 = 用界面默认条数）
+        public int AutoQueueCount;
 
         public MainForm()
         {
@@ -156,10 +163,21 @@ namespace TelaStudio
 
             Load += delegate
             {
+                LoadSavedSettings();
                 CheckTela();
                 RefreshResources();
+                ApplySavedSelections();
+                WireSettingsEvents();
                 SyncMode();
+                if (mcpAutoStartPending && chkMcpOn != null && !chkMcpOn.Checked)
+                {
+                    mcpAutoStartPending = false;
+                    mcpQuietStart = true;
+                    chkMcpOn.Checked = true;   // 恢复上次的 MCP 服务开关
+                }
                 StartEnvCheckInBackground();
+                // 素材库改为切到「素材库」页时再加载：隐藏页签里提前塞 ImageList/ListView，
+                // 部分环境下切过去后只显示空白格；打开页签时加载也能保证缩略图在可见页里绘制。
                 ShowAdCard();
                 tick = new System.Windows.Forms.Timer();
                 tick.Interval = 1000;
@@ -432,6 +450,7 @@ namespace TelaStudio
                 if (d.ShowDialog(this) == DialogResult.OK) foreach (string f in d.FileNames) AddRefAudio(f);
             });
             btnClearAudio = MakeRefBtn("清空", xs[2] + 84, 222, delegate { lstRefAudios.Items.Clear(); RefreshRefHint(); });
+            MakeAssetLibButton(tabRef, 918, 222, 78, "media", "从素材库选参考素材", delegate(string f) { AddByKind(f, ""); });
 
             lblRefHint = new Label();
             lblRefHint.Text = "中文路径会自动转存副本，原图/原视频不动";
@@ -503,9 +522,10 @@ namespace TelaStudio
             {
                 OpenFileDialog d = new OpenFileDialog();
                 d.Filter = "图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp";
-                if (d.ShowDialog(this) == DialogResult.OK) txtFirst.Text = d.FileName;
+                if (d.ShowDialog(this) == DialogResult.OK) txtFirst.Text = EnsureLibraryPath(d.FileName);
             };
             tabFL.Controls.Add(btnPickFirst);
+            MakeAssetLibButton(tabFL, 664, 161, 80, "image", "从素材库选首帧", delegate(string f) { txtFirst.Text = f; });
 
             Label f3 = new Label(); f3.Text = "尾帧（可空，空了让它自由收尾）"; f3.SetBounds(12, 192, 400, 20);
             tabFL.Controls.Add(f3);
@@ -516,9 +536,10 @@ namespace TelaStudio
             {
                 OpenFileDialog d = new OpenFileDialog();
                 d.Filter = "图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp";
-                if (d.ShowDialog(this) == DialogResult.OK) txtLast.Text = d.FileName;
+                if (d.ShowDialog(this) == DialogResult.OK) txtLast.Text = EnsureLibraryPath(d.FileName);
             };
             tabFL.Controls.Add(btnPickLast);
+            MakeAssetLibButton(tabFL, 664, 213, 80, "image", "从素材库选尾帧", delegate(string f) { txtLast.Text = f; });
 
             Label f4 = new Label();
             f4.Text = "首帧必填；只放首帧也可以跑（尾帧自由生成）";
@@ -600,6 +621,7 @@ namespace TelaStudio
             btnClearImgRef.SetBounds(96, 296, 70, 26);
             btnClearImgRef.Click += delegate { lstImgRefs.Items.Clear(); };
             tabImg.Controls.Add(btnClearImgRef);
+            MakeAssetLibButton(tabImg, 170, 296, 90, "image", "从素材库选参考图", delegate(string f) { AddImgRef(f); });
 
             Label i3 = new Label();
             i3.Text = "文生图建议用 image checkpoint（minimax-h3-image-int4）；图像编辑用 ref2va 也出图。";
@@ -644,9 +666,10 @@ namespace TelaStudio
                 OpenFileDialog d = new OpenFileDialog();
                 d.Filter = "视频|*.mp4;*.webm;*.mov;*.mkv";
                 d.Title = "选择源视频";
-                if (d.ShowDialog(this) == DialogResult.OK) txtVigSrc.Text = d.FileName;
+                if (d.ShowDialog(this) == DialogResult.OK) txtVigSrc.Text = EnsureLibraryPath(d.FileName);
             };
             tabViggle.Controls.Add(btnVigSrc);
+            MakeAssetLibButton(tabViggle, 808, 55, 90, "video", "从素材库选源视频", delegate(string f) { txtVigSrc.Text = f; });
 
             lblVigSrcInfo = new Label();
             lblVigSrcInfo.SetBounds(808, 58, 180, 20);
@@ -674,7 +697,7 @@ namespace TelaStudio
                     foreach (string f in d.FileNames)
                     {
                         if (lstVigRefs.Items.Count >= 2) { Log("Viggle 参考图最多 2 张"); break; }
-                        lstVigRefs.Items.Add(f);
+                        lstVigRefs.Items.Add(EnsureLibraryPath(f));
                     }
             };
             tabViggle.Controls.Add(btnVigRefAdd);
@@ -683,6 +706,10 @@ namespace TelaStudio
             btnVigRefClear.SetBounds(100, 198, 70, 26);
             btnVigRefClear.Click += delegate { lstVigRefs.Items.Clear(); };
             tabViggle.Controls.Add(btnVigRefClear);
+            MakeAssetLibButton(tabViggle, 180, 198, 90, "image", "从素材库选人物图", delegate(string f)
+            {
+                if (lstVigRefs.Items.Count < 2) lstVigRefs.Items.Add(f);
+            });
 
             Label v4 = new Label();
             v4.Text = "锁定帧 pins（可选，逗号分隔，如 12,184；留空自动）";
@@ -955,7 +982,7 @@ namespace TelaStudio
             {
                 OpenFileDialog d = new OpenFileDialog();
                 d.Filter = "图片|*.png;*.jpg;*.jpeg;*.webp;*.bmp";
-                if (d.ShowDialog(this) == DialogResult.OK) txtBoardFirst.Text = d.FileName;
+                if (d.ShowDialog(this) == DialogResult.OK) txtBoardFirst.Text = EnsureLibraryPath(d.FileName);
             };
             tabBoard.Controls.Add(bf);
 
@@ -978,7 +1005,7 @@ namespace TelaStudio
                 d.Multiselect = true;
                 if (d.ShowDialog(this) == DialogResult.OK)
                     foreach (string f in d.FileNames)
-                        if (lstShotRefs.Items.Count < 9) lstShotRefs.Items.Add(f);
+                        if (lstShotRefs.Items.Count < 9) lstShotRefs.Items.Add(EnsureLibraryPath(f));
             };
             tabBoard.Controls.Add(btnShotRefAdd);
 
@@ -1007,11 +1034,29 @@ namespace TelaStudio
             Label b6 = new Label();
             b6.Text = "提示：每镜提示词独立；勾「接上一镜」会把上一镜最后一帧当首帧，故事才连得上。";
             b6.ForeColor = Color.Gray;
-            b6.SetBounds(12, 262, 460, 40);
+            b6.SetBounds(12, 262, 460, 20);
             tabBoard.Controls.Add(b6);
+
+            // 0.5.26 的命令行原生多镜：引擎自己串行渲染并拼接，不用我们逐镜 HTTP + ffmpeg 拼
+            chkNativeShots = new CheckBox();
+            chkNativeShots.Text = "用引擎原生多镜（tela render --shots，0.5.26）";
+            chkNativeShots.SetBounds(12, 284, 460, 24);
+            tabBoard.Controls.Add(chkNativeShots);
+
+            Label b7 = new Label();
+            b7.Text = "勾上后改走命令行：一次加载权重、引擎自己拼接；不勾仍走逐镜 HTTP + ffmpeg（老引擎只能用这个）。";
+            b7.ForeColor = Color.Gray;
+            b7.SetBounds(12, 308, 460, 40);
+            tabBoard.Controls.Add(b7);
         }
 
         // ---- 分镜数据操作 ----
+
+        static bool IsGenerationMode(string m)
+        {
+            return m == "ref2va" || m == "fl2va" || m == "image" || m == "viggle"
+                || m == "inpaint" || m == "board";
+        }
 
         string CurrentMode()
         {
@@ -1025,6 +1070,11 @@ namespace TelaStudio
             if (t == tabUpscale) return "upscale";
             if (t == tabControl) return "control";
             if (t == tabAdv) return "adv";
+            if (t == tabPreset) return "preset";
+            if (t == tabQueue) return "queue";
+            if (t == tabMcp) return "mcp";
+            if (t == tabHistory) return "history";
+            if (t == tabAssets) return "assets";
             return "ref2va";
         }
 
@@ -1043,6 +1093,11 @@ namespace TelaStudio
                 case "upscale": tp = tabUpscale; break;
                 case "control": tp = tabControl; break;
                 case "adv": tp = tabAdv; break;
+                case "preset": tp = tabPreset; break;
+                case "queue": tp = tabQueue; break;
+                case "mcp": tp = tabMcp; break;
+                case "history": tp = tabHistory; break;
+                case "assets": tp = tabAssets; break;
             }
             if (tp == null || !tabs.TabPages.Contains(tp)) return false;
             tabs.SelectedTab = tp;
@@ -1198,7 +1253,7 @@ namespace TelaStudio
         void AddImgRef(string f)
         {
             if (lstImgRefs.Items.Count >= 4) { Log("图像编辑参考图最多 4 张"); return; }
-            lstImgRefs.Items.Add(f);
+            lstImgRefs.Items.Add(EnsureLibraryPath(f));
         }
 
         TextBox MakePrompt()
@@ -1214,7 +1269,7 @@ namespace TelaStudio
         void AddRef(string f)
         {
             if (lstRefs.Items.Count >= 9) { Log("参考图最多 9 张"); return; }
-            lstRefs.Items.Add(f);
+            lstRefs.Items.Add(EnsureLibraryPath(f));
             RefreshRefHint();
         }
 
@@ -1222,14 +1277,14 @@ namespace TelaStudio
         {
             // tela 0.5.20 起单次 Ref2VA 最多 16 段参考视频
             if (lstRefVideos.Items.Count >= 16) { Log("参考视频最多 16 段（tela 0.5.20 上限）"); return; }
-            lstRefVideos.Items.Add(f);
+            lstRefVideos.Items.Add(EnsureLibraryPath(f));
             RefreshRefHint();
         }
 
         void AddRefAudio(string f)
         {
             if (lstRefAudios.Items.Count >= 16) { Log("参考音频最多 16 段（tela 0.5.20 上限）"); return; }
-            lstRefAudios.Items.Add(f);
+            lstRefAudios.Items.Add(EnsureLibraryPath(f));
             RefreshRefHint();
         }
 
@@ -1720,6 +1775,7 @@ namespace TelaStudio
                 extraLoras = d.Result;
             }
             RefreshLoraHint();
+            SaveSettings();
         }
 
         void RefreshLoraHint()
@@ -1764,7 +1820,12 @@ namespace TelaStudio
             txtLog.DoubleClick += delegate { try { if (showingAd) ShowRunLog(); else ShowAdCard(); } catch { } };
             Controls.Add(txtLog);
 
-            // 两张二维码压在日志框右侧（不单独加框）
+            // 底部右侧：内嵌画面预览框（视频采样过程帧；生图完成后显示成图）
+            previewPane = new PreviewPane();
+            previewPane.SetBounds(780, 670, 424, 168);
+            Controls.Add(previewPane);
+
+            // 两张二维码压在广告/日志框右侧（不单独加框）
             picQr1 = MakeQrPicture("qr_group.png", "qr_group.png", 986, 676, 98, 98);
             picQr2 = MakeQrPicture("qr_comfy.png", "qr_comfy.png", 1092, 676, 96, 96);
         }
@@ -1817,10 +1878,32 @@ namespace TelaStudio
         }
 
         /// <summary>日志框里那张品牌名片（白字、可复制、链接可点、右侧两张二维码）。</summary>
+        int AdFontBucket()
+        {
+            if (txtLog == null) return 16;
+            int w = txtLog.Width;
+            if (w < 600) return 13;
+            if (w < 780) return 14;
+            return 16;
+        }
+
+        int lastAdFontBucket = -1;
+
+        /// <summary>广告框变窄时把名片字号收一档，避免换行/竖向滚动条；窗口拉宽后自动还原。</summary>
+        void RefreshAdScale()
+        {
+            if (!showingAd || txtLog == null) return;
+            int bucket = AdFontBucket();
+            if (bucket == lastAdFontBucket) return;
+            try { ShowAdCard(); } catch { }
+        }
+
         string BuildAdRtf()
         {
             StringBuilder sb = new StringBuilder();
-            int fs = 16, fsT = 18, fsB = 22, sl = 215;
+            int fs = AdFontBucket();
+            int fsT = fs + 2, fsB = fs + 6;
+            int sl = fs >= 16 ? 215 : (fs == 14 ? 190 : 176);
             string sls = @"\sl-" + sl + @"\slmult0";
             sb.Append(@"{\rtf1\ansi\ansicpg936\deff0");
             sb.Append(@"{\fonttbl{\f0\fnil\fcharset134 Microsoft YaHei UI;}}");
@@ -1835,7 +1918,7 @@ namespace TelaStudio
             AddAdLinkLine(sb, "X推特：", "https://x.com/dashengai_comfy", fs, sls);
             sb.Append(@"\pard\f0\fs" + fs + sls + @"\cf1 公众号：大时代Ai　QQ学习群：1051067251\cf0\par ");
             AddAdLinkLine(sb, "更多工作流：", "https://docs.qq.com/doc/p/425ff71f35534e92d83b857d6a2b576f147a3215", fs, sls);
-            sb.Append(@"\pard\f0\fs" + fs + sls + @"\cf3 商务微信：qrock168　（右侧扫码：QQ群 / ComfyUI 招生）\cf0\par }");
+            sb.Append(@"\pard\f0\fs" + fs + sls + @"\cf3 商务微信：qrock168　（右侧扫码：QQ群 / ComfyUI 招生）\cf0}");
             return sb.ToString();
         }
 
@@ -1844,6 +1927,8 @@ namespace TelaStudio
             showingAd = true;
             try
             {
+                lastAdFontBucket = AdFontBucket();
+                DarkScroll.SetScrollBarHidden(txtLog, true);
                 txtLog.Rtf = BuildAdRtf();
                 txtLog.Select(0, 0);
                 txtLog.ScrollToCaret();
@@ -1861,6 +1946,7 @@ namespace TelaStudio
             showingAd = false;
             try
             {
+                DarkScroll.SetScrollBarHidden(txtLog, false);
                 if (picQr1 != null) picQr1.Visible = false;
                 if (picQr2 != null) picQr2.Visible = false;
                 txtLog.Clear();
@@ -1879,6 +1965,7 @@ namespace TelaStudio
             runLogBuf.Length = 0;
             try
             {
+                DarkScroll.SetScrollBarHidden(txtLog, false);
                 if (picQr1 != null) picQr1.Visible = false;
                 if (picQr2 != null) picQr2.Visible = false;
                 txtLog.Clear();
@@ -2083,6 +2170,7 @@ namespace TelaStudio
             RefreshAdvancedInfo();
             UpdateNavVersionText();
             SyncCheckpointToMode();   // 换模型目录后，下拉仍显示当前页真正会用的权重
+            SaveSettings();
         }
 
         void SyncMode()
@@ -2091,6 +2179,7 @@ namespace TelaStudio
             // 静帧/局部重绘/分镜没有统一的"时长"概念：
             //  image = 静帧；inpaint = 单张；board = 每镜自己有时长
             string m = CurrentMode();
+            if (IsGenerationMode(m)) lastGenMode = m;
             bool video = m == "ref2va" || m == "fl2va" || m == "viggle";
             lblSec.Visible = video;
             numSec.Visible = video;
@@ -2133,6 +2222,8 @@ namespace TelaStudio
             SyncCheckpointToMode();
             HighlightNav();
             RefreshAdvancedInfo();
+            if (m == "history") RefreshHistoryList();
+            else if (m == "assets") LoadAssetsAsync();
         }
 
         // 局部重绘页自己的参数（进来套用、出去还原；用户在页内改过也会记住）
@@ -2193,6 +2284,14 @@ namespace TelaStudio
         void SyncCheckpointToMode()
         {
             if (cboCkpt == null || cboCkpt.Items.Count == 0) return;
+            // 用户上次在这个模式选过模型就优先用它；没有才按 0.7.1 的老规则自动匹配。
+            string mem;
+            if (ckptByMode.TryGetValue(CkptModeKey(CurrentMode()), out mem)
+                && !string.IsNullOrEmpty(mem) && cboCkpt.Items.Contains(mem))
+            {
+                cboCkpt.SelectedItem = mem;
+                return;
+            }
             string ck = CurrentCheckpointForMode();
             if (ck.Length == 0) return;
             for (int i = 0; i < cboCkpt.Items.Count; i++)
@@ -2270,7 +2369,7 @@ namespace TelaStudio
             try
             {
                 if (AutoMode == "fl2va") SelectTab("fl2va");
-                else if (AutoMode == "image") SelectTab("image");
+                else if (AutoMode == "image" || AutoMode == "queue") SelectTab("image");
                 else if (AutoMode == "viggle") SelectTab("viggle");
                 else if (AutoMode == "inpaint") SelectTab("inpaint");
                 else if (AutoMode == "board") SelectTab("board");
@@ -2307,7 +2406,7 @@ namespace TelaStudio
                     if (AutoFirst.Length > 0) txtFirst.Text = AutoFirst;
                     if (AutoLast.Length > 0) txtLast.Text = AutoLast;
                 }
-                else if (AutoMode == "image")
+                else if (AutoMode == "image" || AutoMode == "queue")
                 {
                     if (AutoPrompt.Length > 0) txtPromptImg.Text = AutoPrompt;
                     // 给了参考图就走图像编辑
@@ -2391,6 +2490,21 @@ namespace TelaStudio
                     Log("RefMod：" + nm + "　强度 " + strength.ToString("0.00"));
                 }
                 RefreshFps();
+                if (AutoMode == "queue")
+                {
+                    // 回归「AI 生图配好 → 队列页点加入队列 → 队列页点底部开始生成」这条路径
+                    if (AutoQueueCount > 0) numQueueCount.Value = (decimal)Math.Max(1, Math.Min(50, AutoQueueCount));
+                    SelectTab("queue");
+                    EnqueueCurrent();
+                    if (jobQueue.Count == 0)
+                    {
+                        Log("无人值守队列：一条也没排进去");
+                        Finish(false, "队列为空");
+                        return;
+                    }
+                    StartJob();    // 此刻 CurrentMode()=="queue"，应路由到 StartQueue
+                    return;
+                }
                 Log("无人值守模式：开始执行");
                 StartJob();
             }
@@ -2475,6 +2589,17 @@ namespace TelaStudio
             if (m0 == "adv")
             {
                 MessageBox.Show(this, "这一页只放高级参数（省内存/提速/参考策略）。\r\n\r\n设置好以后去左侧生成页点「开始生成」即可。", "提示");
+                return;
+            }
+            // 队列页的底部「开始生成」= 跑队列：队列条目在加入时已经拍好参数快照，
+            // 不能再走 BuildJob（当前页是 queue，没有参数，会被拦成“这一页不放生成参数”）。
+            if (m0 == "queue") { StartQueue(); return; }
+            if (m0 == "preset" || m0 == "mcp" || m0 == "history" || m0 == "assets")
+            {
+                MessageBox.Show(this, "这一页不放生成参数。\r\n\r\n"
+                    + "去左侧「多模态参考 / 首尾帧 / AI 生图 / 视频改写 / 分镜」配好再点「开始生成」；\r\n"
+                    + "要批量出片就在「队列与画廊」里点「加入队列」再「开始跑队列」；\r\n"
+                    + "历史记录里可以点「复用参数」或「再来一次」。", "提示");
                 return;
             }
             string exe = txtTela.Text.Trim();
@@ -2680,6 +2805,12 @@ namespace TelaStudio
                     j.Shots.Add(shots[i]);
                 }
                 j.Prompt = shots[0].Prompt;
+                j.NativeShots = chkNativeShots != null && chkNativeShots.Checked;
+                if (j.NativeShots && !Core.VersionAtLeast(Core.TelaVersion(txtTela.Text.Trim()), "0.5.26"))
+                {
+                    MessageBox.Show(this, "原生多镜（--shots）要 tela 0.5.26 以上；当前引擎不支持。\r\n\r\n取消勾选就能继续用逐镜渲染 + ffmpeg 拼接。", "提示");
+                    return null;
+                }
             }
             j.Width = (int)numW.Value;
             j.Height = (int)numH.Value;
@@ -2817,6 +2948,30 @@ namespace TelaStudio
             if (txtAudioWin != null) j.AudioWindow = txtAudioWin.Text.Trim();
             if (cboPixFmt != null && cboPixFmt.SelectedIndex == 1) j.PixFmt = "yuv444p";
             if (txtNameTemplate != null) j.NameTemplate = txtNameTemplate.Text.Trim();
+            // ---- tela 0.5.26 新能力：老引擎上这些控件是置灰的，不会进 job ----
+            if (cboSpectral != null && cboSpectral.Enabled && cboSpectral.SelectedIndex > 0)
+                j.Spectral = cboSpectral.SelectedIndex == 1 ? "on" : "speed";
+            if (chkPreview != null && chkPreview.Enabled) j.Preview = chkPreview.Checked;
+            if (numIdleUnload != null && numIdleUnload.Enabled) j.IdleUnloadSeconds = (int)numIdleUnload.Value;
+            if (chkStartFree != null && chkStartFree.Enabled) j.StartFree = chkStartFree.Checked;
+            if (cboVideoCodec != null && cboVideoCodec.Enabled && cboVideoCodec.SelectedIndex > 0)
+                j.VideoCodec = cboVideoCodec.SelectedIndex == 1 ? "h264_nvenc" : "auto";
+            if (j.Spectral.Length > 0)
+            {
+                // 引擎会直接拒的组合在这里先说清楚（0.5.26 文档明列）
+                string bad = "";
+                if (j.Mode == "viggle") bad = "视频改写（remake）";
+                else if (j.Mode == "inpaint") bad = "局部重绘（canvas/mask）";
+                else if (j.ControlNet.Length > 0) bad = "ControlNet";
+                else if (j.Wide) bad = "长视频窗口化";
+                else if (j.Mode == "image") bad = "AI 生图（静帧）";
+                if (bad.Length > 0)
+                {
+                    MessageBox.Show(this, "频谱扩散（--spectral）不能和「" + bad + "」同时用，tela 会直接拒。\r\n\r\n"
+                        + "把高级选项里的「频谱扩散」改回默认，或者这次不用「" + bad + "」。", "提示");
+                    return null;
+                }
+            }
             if (cboTextEnc != null && cboTextEnc.SelectedIndex > 0) j.TextEncoder = cboTextEnc.SelectedItem.ToString();
             if (cboPlatoKey != null && cboPlatoKey.SelectedIndex > 0) j.PlatoKey = cboPlatoKey.SelectedItem.ToString();
             if (j.TextEncoder.Length > 0)
@@ -2922,6 +3077,11 @@ namespace TelaStudio
         void RunWorker(string exe, string modelsDir, string checkpoint, RenderJob job)
         {
             List<string> tempRefs = new List<string>();
+            activeJob = job;
+            activeJobStart = DateTime.Now;
+            if (!string.IsNullOrEmpty(checkpoint)) job.Checkpoint = checkpoint;   // 生成记录/再跑来一次都要有真实权重
+            if (string.IsNullOrEmpty(job.RunId)) job.RunId = Guid.NewGuid().ToString("N");
+            ResetPreview("准备中…");
             try
             {
                 // pi-H3 的 DWD 适配器不是 LoRA：走 --dwd-adapter，不能拼 :branch；也不能和别的 LoRA 混用
@@ -3009,13 +3169,24 @@ namespace TelaStudio
                 }
                 // 模型 / LoRA / DWD / 编码器 / GPU 上限 / 显存预算 变了要重启 serve
                 // 显存预算和 GPU 节流在 0.5.20 里是服务级参数，老引擎（<0.5.20）只认请求体，所以按版本分开
+                // 原生多镜走命令行：它和常驻 serve 抢显存，必须在启动 serve 之前就分流
+                if (job.Mode == "board" && job.NativeShots) { RunNativeShots(exe, modelsDir, checkpoint, job); return; }
+
                 bool capsAtServe = Core.VersionAtLeast(Core.TelaVersion(exe), "0.5.20");
                 int gpuWanted = capsAtServe ? job.GpuLimit : 0;
                 string vramWanted = (capsAtServe && job.VramBudget != null && job.VramBudget != "auto") ? job.VramBudget : "";
+                // 0.5.26 的三个服务级新参数：老引擎上不发（会被当成未知参数直接退出）
+                bool caps526 = Core.VersionAtLeast(Core.TelaVersion(exe), "0.5.26");
+                int idleWanted = caps526 ? job.IdleUnloadSeconds : 0;
+                bool startFreeWanted = caps526 && job.StartFree;
+                string codecWanted = caps526 ? (job.VideoCodec ?? "") : "";
                 if (!serve.IsRunning || serve.CurrentCheckpoint != checkpoint
                     || serve.CurrentLora != loraSignature || serve.CurrentDwd != dwd
                     || serve.CurrentEncoder != encSignature || serve.CurrentGpuLimit != gpuWanted
-                    || serve.CurrentVramBudget != vramWanted)
+                    || serve.CurrentVramBudget != vramWanted
+                    || serve.CurrentIdleUnloadSeconds != idleWanted
+                    || serve.CurrentStartFree != startFreeWanted
+                    || serve.CurrentVideoCodec != codecWanted)
                 {
                     // 残留的 tela.exe 会白占显存，先提醒（不擅自杀，可能是你另一个任务）
                     try
@@ -3037,6 +3208,12 @@ namespace TelaStudio
                     serve.PlatoKey = job.PlatoKey;
                     serve.GpuLimit = gpuWanted;
                     serve.VramBudget = vramWanted;
+                    serve.IdleUnloadSeconds = idleWanted;
+                    serve.StartFree = startFreeWanted;
+                    serve.VideoCodec = codecWanted;
+                    if (idleWanted > 0) Log("空闲 " + idleWanted + " 秒后自动释放显存（--idle-unload-seconds，下次生成会自动重新加载）");
+                    if (startFreeWanted) Log("serve 启动时不加载权重（--start-free）：起得快，第一次生成要多等几秒加载");
+                    if (codecWanted.Length > 0) Log("视频编码器：" + codecWanted);
                     serve.Start(exe, modelsDir, checkpoint, loraSpecs, dwd, AppInfo.DefaultPort, Log);
                     if (!serve.WaitReady(120, Log))
                     {
@@ -3052,7 +3229,7 @@ namespace TelaStudio
                     SetStatus("复用已就绪的 tela serve（KV 缓存生效）…");
                 }
 
-                // 分镜：每镜单独渲染再拼接（tela 的 --shots 只在命令行侧，HTTP 接口没有）
+                // 分镜：每镜单独渲染再拼接（原生多镜已在启动 serve 之前分流掉了）
                 if (job.Mode == "board") { RunStoryboard(job); return; }
 
                 // 参考图转 ASCII（转存出来的副本任务结束会删掉，原图不动）
@@ -3163,11 +3340,17 @@ namespace TelaStudio
                 // GPU 节流同理：0.5.20 起只能走 serve 启动参数，老引擎还能在 options 里传
                 if (!capsAtServe && job.GpuLimit > 0) job.Options.Add("gpu_limit=" + job.GpuLimit);
                 if (job.SwigluOff) job.Options.Add("swiglu_quant=off");
+                // 频谱扩散（0.5.26）：BuildJob 里已经把会冲突的组合拦掉了，这里只管发
+                if (job.Spectral.Length > 0) job.Options.Add("spectral=" + job.Spectral);
+                // 实时预览（0.5.26）：必须显式带 preview=on，否则 /preview 一直 404
+                if (job.Preview && caps526 && job.Mode != "image" && job.Mode != "inpaint") body["preview"] = "on";
                 if (job.SparkReblock.Length > 0) job.Options.Add("spark_reblock_reuse=" + job.SparkReblock);
                 if (job.StepCache.Length > 0)
                 {
                     job.Options.Add("step_cache=" + job.StepCache);
-                    job.Options.Add("step_cache_thresh=" + job.StepCacheThresh.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+                    // liteca 是 0.5.26 的无旋钮档：官方说明 "zero extra knobs"，别把阈值一起发过去
+                    if (job.StepCache != "liteca")
+                        job.Options.Add("step_cache_thresh=" + job.StepCacheThresh.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
                 }
                 if (job.ControlNet.Length > 0)
                 {
@@ -3228,16 +3411,19 @@ namespace TelaStudio
             }
             catch (OperationCanceledException)
             {
+                ClosePreviewWindow("已取消，预览停在最后一帧");
                 Finish(false, "已取消（tela 当前任务被中断）");
             }
             catch (Exception ex)
             {
+                ClosePreviewWindow("任务失败，预览停在最后一帧");
                 string tail = serve.TailLog(12);
                 if (tail.Length > 0) Log("—— tela 日志尾部 ——" + Environment.NewLine + tail);
                 Finish(false, "失败：" + ex.Message);
             }
             finally
             {
+                if (object.ReferenceEquals(activeJob, job)) activeJob = null;
                 foreach (string t in tempRefs)
                 {
                     try { if (File.Exists(t)) File.Delete(t); } catch { }
@@ -3259,6 +3445,10 @@ namespace TelaStudio
                 catch (Exception ex)
                 {
                     if (ex.Message.IndexOf("404", StringComparison.Ordinal) < 0) throw;
+                    // 0.5.26 起旧接口 /render 默认关闭（404）：再退回只会撞第二次 404，直接说清楚
+                    if (Core.LegacyRenderDisabled(txtTela.Text.Trim()))
+                        throw new Exception("tela " + (serve.Version.Length == 0 ? "" : serve.Version + " ")
+                            + "的 /v1 请求返回 404，而这个版本已经关闭旧接口 /render（0.5.26 起默认关闭），没法退回。原始错误：" + ex.Message);
                     serve.DisableV1();
                     Log("tela 没有 /v1 接口（版本 " + (serve.Version.Length == 0 ? "未知" : serve.Version) + "），退回旧接口 /render");
                 }
@@ -3293,6 +3483,18 @@ namespace TelaStudio
             if (id.Length == 0) throw new Exception("tela 没给任务 id：" + Cut(resp, 200));
             Log("已排队：" + id + "（" + job.Frames + " 帧 / " + job.Steps + " 步）");
             SetStatus("生成中…（tela 正在跑，进度会实时更新）");
+            // 实时预览：实测 0.5.26 的 202 响应里 preview_available 一直是 false，
+            // 但只要请求带了 preview=on，/preview 就能拿到帧——所以不能按这个字段开门，直接轮询、拿不到就算了。
+            bool wantPreview = job.Preview && Core.VersionAtLeast(serve.Version, "0.5.26");
+            if (wantPreview)
+            {
+                Log("已开启实时预览：过程画面显示在右下预览框（0.5.26 preview=on）");
+                ResetPreview("已提交，等待过程画面…");
+            }
+            else if (Core.VersionAtLeast(serve.Version, "0.5.26") && !job.Preview)
+            {
+                ClosePreviewWindow("实时预览未开启（高级选项→勾选「实时预览」）");
+            }
 
             DateTime t0 = DateTime.Now;
             int lastPct = -1;
@@ -3338,6 +3540,7 @@ namespace TelaStudio
                     }
                 }
                 SetStatusQuiet("生成中 " + pct + "%　已用 " + ((int)(DateTime.Now - t0).TotalSeconds) + " 秒");
+                if (wantPreview) PollPreview(baseUrl, id, pct);
                 if (status == "completed") break;
                 if (status == "failed" || err.Length > 0)
                 {
@@ -3362,6 +3565,7 @@ namespace TelaStudio
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             File.WriteAllBytes(outPath, data);
             try { Core.HttpDelete(baseUrl + "/v1/videos/" + id, 15); } catch { }
+            if (wantPreview) ClosePreviewWindow("完成，成片已保存");
             Log("已下载成片 " + (data.Length / 1024) + " KB");
 
             Dictionary<string, object> tela = Core.Sub(st, "tela");
@@ -3379,6 +3583,10 @@ namespace TelaStudio
             body["output_format"] = "png";
             if (!edit) body.Remove("refs");
 
+            // tela 0.5.26 的 /v1/images/generations、/v1/images/edits 是同步接口：
+            // 响应只在整张图生成完后回来，没有任务 id，也没有 /v1/images/{id}/preview，
+            // 采样过程帧取不到；这里先把原因说清，完成后直接把成图显示在预览框。
+            ResetPreview("生图中…（tela 同步生图接口不提供过程帧）");
             SetStatus("已提交（" + (edit ? "图像编辑" : (job.Mode == "inpaint" ? "局部重绘" : "文生图")) + "），等 tela 出图…");
             string resp = Core.HttpPostJson(baseUrl + (edit ? "/v1/images/edits" : "/v1/images/generations"),
                 Core.ToJson(body), 1800);
@@ -3392,6 +3600,7 @@ namespace TelaStudio
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             File.WriteAllBytes(outPath, png);
             Log("已保存 PNG " + (png.Length / 1024) + " KB");
+            ShowPreviewFile(outPath, "生图完成　" + (png.Length / 1024) + " KB");
 
             Dictionary<string, object> tela = Core.Sub(r, "tela");
             return tela != null ? tela : new Dictionary<string, object>();
@@ -3512,6 +3721,7 @@ namespace TelaStudio
                 if (parts.Count == 0) { Finish(false, "没有生成任何片段"); return; }
                 SetStatus("拼接 " + parts.Count + " 段…");
                 string outPath = Core.UniquePath(job.OutputPath);
+                job.OutputPath = outPath;   // 生成记录要知道最终成片落在哪
                 string clog;
                 if (!Core.ConcatMp4(ffmpeg, parts, outPath, out clog))
                 {
@@ -3773,9 +3983,33 @@ namespace TelaStudio
 
         void Finish(bool ok, string msg)
         {
+            // 先在工作线程记下结果：队列/历史重跑要在 RunWorker 返回后马上读它，
+            // 不能等 BeginInvoke 的 UI 线程收尾。
+            lastJobOk = ok;
+            RenderJob job = activeJob;
+            if (InvokeRequired)
+            {
+                BeginInvoke((Action)delegate { FinishUi(job, ok, msg); });
+                return;
+            }
+            FinishUi(job, ok, msg);
+        }
+
+        void FinishUi(RenderJob job, bool ok, string msg)
+        {
+            lastJobOk = ok;
             try
             {
-                if (InvokeRequired) { BeginInvoke((Action)delegate { Finish(ok, msg); }); return; }
+                // 不管成功/失败/取消，先落一条生成记录（队列的每条也会走到这里）
+                if (job != null) RecordHistory(job, ok, msg);
+                // 队列模式下每条任务结束都走这里：只记日志和状态，按钮留给队列收尾时统一恢复
+                if (suppressFinish)
+                {
+                    lblStatus.Text = msg;
+                    lblStatus.ForeColor = ok ? Color.FromArgb(20, 110, 60) : Color.FromArgb(180, 40, 40);
+                    Log(msg);
+                    return;
+                }
                 btnStart.Enabled = true;
                 btnCancel.Enabled = false;
                 RefreshAdvancedInfo();   // 放大按钮按引擎能力重新置灰/启用，别一律打开

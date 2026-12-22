@@ -64,7 +64,26 @@ namespace TelaStudio
             {
                 if (!AttachConsole(-1)) AllocConsole();
                 FixConsoleEncoding();
-                int rc = SelfTest.Run();
+                int rc;
+                try { rc = SelfTest.Run(); }
+                catch (Exception ex)
+                {
+                    // 未捕获异常时 .NET 打印 ex.ToString() 可能二次失败，终端上只剩一句
+                    // 「Exception.ToString() 失败」，根本看不出坏在哪；这里逐项打印。
+                    Console.WriteLine("SELFTEST CRASH: " + (ex.GetType().FullName ?? "?"));
+                    Console.WriteLine("MESSAGE: " + (ex.Message ?? ""));
+                    Console.WriteLine("STACK: " + (ex.StackTrace ?? ""));
+                    Exception inner = ex.InnerException;
+                    int depth = 0;
+                    while (inner != null && depth++ < 5)
+                    {
+                        Console.WriteLine("INNER " + depth + ": " + (inner.GetType().FullName ?? "?") + " " + (inner.Message ?? ""));
+                        inner = inner.InnerException;
+                    }
+                    Console.Out.Flush();
+                    Environment.Exit(2);
+                    return;
+                }
                 Console.WriteLine(rc == 0 ? "SELFTEST OK" : "SELFTEST FAILED");
                 Console.Out.Flush();
                 Environment.Exit(rc);
@@ -156,6 +175,22 @@ namespace TelaStudio
             {
                 Console.WriteLine(form.DiagPreset());
                 Console.WriteLine("viggle_src_frames=" + form.VigSrcFrames);
+                return;
+            }
+            // 开发用：验证「在生成页配好参数 → 切到队列页 → 加入队列」
+            string diagQueue = Arg(args, "--diag-queue", "");
+            if (diagQueue.Length > 0)
+            {
+                Console.WriteLine(form.DiagQueueAdd(diagQueue, "队列自检：一只橘猫在窗台晒太阳"));
+                return;
+            }
+            // 开发用：把一个文件导入素材库（不建窗口，方便脚本核对）
+            string importAsset = Arg(args, "--import-asset", "");
+            if (importAsset.Length > 0)
+            {
+                string aerr;
+                AssetItem ai = AssetLibrary.Import(AssetLibrary.DefaultRoot, importAsset, out aerr);
+                Console.WriteLine(ai != null ? ("asset=" + ai.Path + "|id=" + ai.Id + "|kind=" + ai.Kind + "|bytes=" + ai.Bytes) : ("asset error=" + aerr));
                 return;
             }
 
@@ -263,6 +298,104 @@ namespace TelaStudio
                         form.FocusPromptForTest();
                         System.Windows.Forms.Application.DoEvents();
                         System.Threading.Thread.Sleep(250);
+                        System.Windows.Forms.Application.DoEvents();
+                    }
+                    // 开发用：往预览框塞一张图，截图验证预览区域（不依赖 GPU）
+                    string pdemo = Arg(args, "--preview-demo", "");
+                    if (pdemo.Length > 0) form.ShowPreviewForTest(pdemo, "预览演示帧　1280 × 720");
+                    // 开发用：验证队列页「加入队列」并让列表显示排队的条目
+                    string qtest = Arg(args, "--queue-test", "");
+                    if (qtest.Length > 0)
+                    {
+                        Console.WriteLine(form.DiagQueueAdd(qtest, "队列自检：一只橘猫在窗台晒太阳"));
+                        System.Windows.Forms.Application.DoEvents();
+                    }
+                    // 开发用：模拟 Finish → 生成记录落盘（截图验证）
+                    string hdemo = Arg(args, "--history-demo", "");
+                    if (hdemo.Length > 0)
+                    {
+                        Console.WriteLine(form.DiagSeedHistory(hdemo));
+                        System.Windows.Forms.Application.DoEvents();
+                        System.Threading.Thread.Sleep(700);
+                        System.Windows.Forms.Application.DoEvents();
+                    }
+                    // 开发用：验证「复用参数」会把记录里的参数填回生成页
+                    if (Arg(args, "--history-reuse", "") == "1")
+                    {
+                        Console.WriteLine(form.DiagReuseLatestHistory());
+                        System.Windows.Forms.Application.DoEvents();
+                        System.Threading.Thread.Sleep(500);
+                        System.Windows.Forms.Application.DoEvents();
+                    }
+                    // 开发用：塞一条图片记录 → 点「再来一次」真实重跑 → 打印新记录
+                    string replaySeed = Arg(args, "--history-replay-test", "");
+                    if (replaySeed.Length > 0)
+                    {
+                        Console.WriteLine(form.DiagSeedImageHistory(replaySeed));
+                        Console.WriteLine(form.DiagReplayImageTest());
+                        bool done = form.WaitForWorkerForTest(180000);
+                        Console.WriteLine("replay_done=" + done);
+                        Console.WriteLine(form.DiagHistorySummary());
+                        System.Windows.Forms.Application.DoEvents();
+                    }
+                    // 开发用：验证素材库默认列出 output、选中项目输出并「复制到素材库」
+                    if (Arg(args, "--asset-copy-test", "") == "1")
+                    {
+                        form.WaitAssetsForTest(15000);
+                        Console.WriteLine(form.DiagAssetSummary());
+                        Console.WriteLine(form.DiagSelectFirstOutput());
+                        Console.WriteLine(form.DiagCopySelectedOutput());
+                        Console.WriteLine("copy_done=" + form.WaitAssetsForTest(30000));
+                        Console.WriteLine(form.DiagAssetSummary());
+                        System.Windows.Forms.Application.DoEvents();
+                    }
+                    if (Arg(args, "--asset-select-output", "") == "1")
+                    {
+                        form.WaitAssetsForTest(15000);
+                        Console.WriteLine(form.DiagSelectFirstOutput());
+                        System.Windows.Forms.Application.DoEvents();
+                    }
+                    // 开发用：模拟正常启动（默认不在素材库页），稍后再切到素材库
+                    if (Arg(args, "--asset-late-open", "") == "1")
+                    {
+                        System.Threading.Thread.Sleep(1200);
+                        System.Windows.Forms.Application.DoEvents();
+                        form.ShowTab("assets");
+                        Console.WriteLine("late_open_wait=" + form.WaitAssetsForTest(120000));
+                        System.Windows.Forms.Application.DoEvents();
+                        System.Threading.Thread.Sleep(500);
+                        System.Windows.Forms.Application.DoEvents();
+                    }
+                    // 开发用：项目输出移入回收站 → 回收站恢复 的往返测试（无确认弹窗）
+                    if (Arg(args, "--asset-trash-test", "") == "1")
+                    {
+                        form.WaitAssetsForTest(15000);
+                        Console.WriteLine("before=" + form.DiagAssetSummary());
+                        Console.WriteLine(form.DiagTrashFirstOutput());
+                        Console.WriteLine("trash_wait=" + form.WaitAssetsForTest(30000));
+                        Console.WriteLine("after_trash=" + form.DiagAssetSummary());
+                        Console.WriteLine(form.DiagToggleAssetTrash(true));
+                        Console.WriteLine("trash_view_wait=" + form.WaitAssetsForTest(30000));
+                        Console.WriteLine("trash_view=" + form.DiagAssetSummary());
+                        Console.WriteLine(form.DiagSelectFirstOutput());
+                        Console.WriteLine(form.DiagRestoreSelectedOutput());
+                        Console.WriteLine("restore_wait=" + form.WaitAssetsForTest(30000));
+                        Console.WriteLine("after_restore_trash_view=" + form.DiagAssetSummary());
+                        Console.WriteLine(form.DiagToggleAssetTrash(false));
+                        Console.WriteLine("active_wait=" + form.WaitAssetsForTest(30000));
+                        Console.WriteLine("restored_active=" + form.DiagAssetSummary());
+                        System.Windows.Forms.Application.DoEvents();
+                    }
+                    // 开发用：素材库选中项目输出 → 按生成记录「再次生成」真实重跑
+                    string assetReplaySeed = Arg(args, "--asset-replay-test", "");
+                    if (assetReplaySeed.Length > 0)
+                    {
+                        form.WaitAssetsForTest(15000);
+                        Console.WriteLine(form.DiagSeedImageHistory(assetReplaySeed));
+                        Console.WriteLine(form.DiagReplayFirstAsset());
+                        bool arDone = form.WaitForWorkerForTest(180000);
+                        Console.WriteLine("asset_replay_done=" + arDone);
+                        Console.WriteLine(form.DiagHistorySummary());
                         System.Windows.Forms.Application.DoEvents();
                     }
                     // --resizes：连续改多次尺寸，模拟用户拖窗口（验证布局不会错位/漏控件）
@@ -476,6 +609,7 @@ namespace TelaStudio
             if (int.TryParse(Arg(a, "--h", "0"), out v)) f.AutoH = v;
             if (int.TryParse(Arg(a, "--steps", "0"), out v)) f.AutoSteps = v;
             if (int.TryParse(Arg(a, "--sec-ms", "0"), out v)) f.AutoSecMilli = v;
+            if (int.TryParse(Arg(a, "--queue-count", "0"), out v)) f.AutoQueueCount = v;
             f.AutoLora = Arg(a, "--lora", "");
             f.AutoSampler = Arg(a, "--sampler", "");
             double d;

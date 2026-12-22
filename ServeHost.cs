@@ -24,6 +24,15 @@ namespace TelaStudio
         public int CurrentGpuLimit = -1;
         public string VramBudget = "";       // 显存预算，如 "8192mb"；""/"auto"=自动（同上，0.5.20 起只能 serve 启动时给）
         public string CurrentVramBudget = "";
+        public int IdleUnloadSeconds = 0;     // >0：空闲这么多秒后自动释放显存（0.5.26+ --idle-unload-seconds）
+        public bool StartFree = false;         // 启动时不加载权重，第一次请求再加载（0.5.26+ --start-free）
+        public string VideoCodec = "";         // libx264 / h264_nvenc / auto（0.5.26+ serve 级默认）
+        public string VideoPreset = "";        // 编码预设（0.5.26+）
+        public bool AllowLegacyRender = false; // 0.5.26 起旧接口 /render 默认关闭，只有老引擎才用得上
+        // 下面三个记「当前 serve 实际用的值」：和请求里的值不一致就得重启 serve，否则参数不会生效
+        public int CurrentIdleUnloadSeconds = -1;
+        public bool CurrentStartFree = false;
+        public string CurrentVideoCodec = "";
         bool v1Usable = true;
 
         /// <summary>0.5.20 起显存/GPU 上限是"服务级"参数：HTTP 传会被 400 拒，只能在 serve 启动时给。</summary>
@@ -50,7 +59,10 @@ namespace TelaStudio
         public static string BuildArgs(string modelsDir, string checkpoint, List<string> loraSpecs,
                                        string dwd, string port, bool allowLocalPaths,
                                        string textEncoder = "", string platoKey = "",
-                                       int gpuLimit = 0, string vramBudget = "")
+                                       int gpuLimit = 0, string vramBudget = "",
+                                       int idleUnloadSeconds = 0, bool startFree = false,
+                                       string videoCodec = "", string videoPreset = "",
+                                       bool allowLegacyRender = false)
         {
             string args = "serve --models \"" + modelsDir + "\"";
             if (!string.IsNullOrEmpty(checkpoint)) args += " --checkpoint \"" + checkpoint + "\"";
@@ -68,6 +80,12 @@ namespace TelaStudio
             // ({"code":"invalid_value","message":"local file paths are not allowed over HTTP for 'refs'"})。
             // 这个开关是裸参数，带值反而会被当成未知参数。
             if (allowLocalPaths) args += " --allow-local-paths";
+            // 0.5.26 的服务级新参数；调用方按引擎版本决定传不传（老引擎会被当成未知参数）
+            if (idleUnloadSeconds > 0) args += " --idle-unload-seconds " + idleUnloadSeconds;
+            if (startFree) args += " --start-free";
+            if (!string.IsNullOrEmpty(videoCodec)) args += " --video-codec \"" + videoCodec + "\"";
+            if (!string.IsNullOrEmpty(videoPreset)) args += " --video-preset \"" + videoPreset + "\"";
+            if (allowLegacyRender) args += " --allow-legacy-render";
             return args;
         }
 
@@ -97,9 +115,16 @@ namespace TelaStudio
                 foreach (string spec in loraSpecs)
                     if (!string.IsNullOrEmpty(spec)) specs.Add(spec);
 
+            // 0.5.26 才有的服务级参数：老引擎传了会被当成未知参数直接退出
+            bool newApi = Core.VersionAtLeast(Core.TelaVersion(exePath), "0.5.26");
             string args = BuildArgs(modelsDir, checkpoint, specs, dwd, Port,
                                     Core.ServeAllowsLocalPaths(exePath), TextEncoder, PlatoKey,
-                                    GpuLimit, VramBudget);
+                                    GpuLimit, VramBudget,
+                                    newApi ? IdleUnloadSeconds : 0,
+                                    newApi && StartFree,
+                                    newApi ? VideoCodec : "",
+                                    newApi ? VideoPreset : "",
+                                    newApi && AllowLegacyRender);
             if (log != null && Core.ServeAllowsLocalPaths(exePath))
                 log("已允许 tela 读取本地参考文件（0.5.x 默认禁止，不带这个开关会报 local file paths are not allowed）");
 
@@ -118,6 +143,24 @@ namespace TelaStudio
                 string oldPath = si.EnvironmentVariables["PATH"];
                 si.EnvironmentVariables["PATH"] = ffDir + ";" + (oldPath == null ? "" : oldPath);
             }
+
+            // 0.5.21 起引擎找不到 ffmpeg 会直接失败（不再悄悄降级），并且认 TELA_FFMPEG / TELA_FFPROBE：
+            // 显式告诉它路径，比只靠子进程 PATH 稳。
+            try
+            {
+                string ffExe = EnvFixer.FindFfmpeg();
+                if (!string.IsNullOrEmpty(ffExe))
+                {
+                    si.EnvironmentVariables["TELA_FFMPEG"] = ffExe;
+                    string probe = Path.Combine(Path.GetDirectoryName(ffExe), "ffprobe.exe");
+                    if (File.Exists(probe)) si.EnvironmentVariables["TELA_FFPROBE"] = probe;
+                }
+            }
+            catch { }
+
+            // 多镜（shots）等路径只认默认模型根、不看 --models：把同一个目录写进 TELA_MODELS 才找得到权重。
+            // 目录和 --models 一致，不会放宽隔离范围。
+            try { si.EnvironmentVariables["TELA_MODELS"] = modelsDir; } catch { }
 
             // 内存上限：tela 支持 H3_HOST_PIN_LIMIT_MB（Windows 默认是 min(50% RAM, RAM-4GB)）。
             // 我们按"可用内存 − 4 GB"再收一次，跑长视频时优先走 mmap 分页，不跟系统抢。
@@ -141,6 +184,9 @@ namespace TelaStudio
             CurrentEncoder = (TextEncoder ?? "") + "|" + (PlatoKey ?? "");
             CurrentGpuLimit = GpuLimit;
             CurrentVramBudget = VramBudget ?? "";
+            CurrentIdleUnloadSeconds = newApi ? IdleUnloadSeconds : 0;
+            CurrentStartFree = newApi && StartFree;
+            CurrentVideoCodec = newApi ? (VideoCodec ?? "") : "";
             if (log != null) log("已启动 tela serve（端口 " + Port + "，checkpoint " + checkpoint + "）");
             if (log != null && GpuLimit > 0) log("GPU 占用上限 " + GpuLimit + "%（serve 启动参数 --gpu-limit）");
             if (log != null && !string.IsNullOrEmpty(VramBudget) && VramBudget != "auto")

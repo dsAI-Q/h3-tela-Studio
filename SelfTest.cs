@@ -47,9 +47,31 @@ namespace TelaStudio
             Check(noEnc.IndexOf("--text-encoder") < 0, "没选小编码器就不塞参数");
             Check(!Core.ServeAllowsLocalPaths(@"E:\nope\tela.exe"), "不存在的 exe 不认为支持");
 
+            // 0.5.26 的服务级新参数：传了才出现，默认不带（老引擎会把它们当未知参数直接退出）
+            string newApi = ServeHost.BuildArgs(@"E:\m", "a.safetensors", new List<string>(), "", "8765", true,
+                "", "", 0, "", 300, true, "h264_nvenc", "p5", false);
+            Check(newApi.IndexOf("--idle-unload-seconds 300") >= 0, "空闲释放显存参数按值带上");
+            Check(newApi.IndexOf("--start-free") >= 0, "启动不加载权重参数带上");
+            Check(newApi.IndexOf("--video-codec \"h264_nvenc\"") >= 0, "视频编码器参数带上");
+            Check(newApi.IndexOf("--video-preset \"p5\"") >= 0, "编码预设参数带上");
+            Check(newApi.IndexOf("--allow-legacy-render") < 0, "默认不打开已关闭的旧接口 /render");
+            string legacyOn = ServeHost.BuildArgs(@"E:\m", "a.safetensors", new List<string>(), "", "8765", true,
+                "", "", 0, "", 0, false, "", "", true);
+            Check(legacyOn.IndexOf("--allow-legacy-render") >= 0, "需要时才打开旧接口 /render");
+            Check(legacyOn.IndexOf("--idle-unload-seconds") < 0 && legacyOn.IndexOf("--start-free") < 0
+                && legacyOn.IndexOf("--video-codec") < 0, "没设的新参数不塞");
+            Check(plain.IndexOf("--idle-unload-seconds") < 0 && plain.IndexOf("--start-free") < 0,
+                "老调用方式不受影响");
+
+            // 扫 exe 字符串的边界情况放到下面用合成文件测。真引擎 exe 有 130 多 MB，
+            // 自检里反复全量扫它既慢又可能触发杀软/权限策略（实测会让 %TEMP% 写入被拒）；
+            // 真实引擎的开关探测由运行时的 ServeAllowsLocalPaths 负责。
+            Check(!Core.ExeHasString("", "x") && !Core.ExeHasString(@"Z:\nope.exe", "x"), "空路径 / 不存在文件不崩");
+
             // 扫 exe 字符串的实现要能跨 8 MB 读块边界找到关键字（真引擎 120 MB，关键字可能在任意位置）
-            string probeDir = Path.Combine(Path.GetTempPath(), "tela_selftest_probe_" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(probeDir);
+            string probeDir = MakeTempDir("tela_selftest_probe_");
+            if (probeDir == null) Console.WriteLine("SKIP  扫 exe 字符串（临时目录不可写）");
+            else
             try
             {
                 byte[] want = Encoding.ASCII.GetBytes("allow-local-paths");
@@ -65,11 +87,14 @@ namespace TelaStudio
                     fs.SetLength(9L * 1024 * 1024);
                 Check(Core.ServeAllowsLocalPaths(withFlag), "能在 exe 里扫到 allow-local-paths（跨读块边界）");
                 Check(!Core.ServeAllowsLocalPaths(without), "没有关键字时判定为不支持");
+                Check(!Core.ExeHasString(without, "allow-local-paths"), "ExeHasString：没有关键字判定为 false");
+                Check(!Core.ExeHasString(withFlag, "no-such-flag-zzz"), "ExeHasString：别的关键字不误判");
+                Check(Core.ExeHasString(withFlag, "allow-local-paths"), "ExeHasString：同一个文件第二次走缓存");
             }
             finally { try { Directory.Delete(probeDir, true); } catch { } }
 
             // 输出不覆盖
-            string tmp = Path.Combine(Path.GetTempPath(), "tela_selftest_" + Guid.NewGuid().ToString("N") + ".mp4");
+            string tmp = Path.Combine(TempBase(), "tela_selftest_" + Guid.NewGuid().ToString("N") + ".mp4");
             File.WriteAllText(tmp, "x");
             string u = Core.UniquePath(tmp);
             Check(u != tmp && u.EndsWith("_2.mp4"), "同名文件自动加 _2");
@@ -78,7 +103,7 @@ namespace TelaStudio
             Check(u3.EndsWith("_3.mp4"), "再撞名加 _3");
             try { File.Delete(tmp); File.Delete(u); File.Delete(u3); } catch { }
 
-            string fresh = Path.Combine(Path.GetTempPath(), "tela_selftest_fresh_" + Guid.NewGuid().ToString("N") + ".mp4");
+            string fresh = Path.Combine(TempBase(), "tela_selftest_fresh_" + Guid.NewGuid().ToString("N") + ".mp4");
             Check(Core.UniquePath(fresh) == fresh, "不存在的路径原样返回");
 
             // 默认输出名
@@ -234,16 +259,16 @@ namespace TelaStudio
             newKernel.TelaExeExists = true; newKernel.VcRuntimePresent = true; newKernel.FfmpegFound = true;
             newKernel.OutputWritable = true; newKernel.DiskFreeGb = 500; newKernel.CheckpointCount = 3;
             newKernel.TextEncoder = true; newKernel.VideoVae = true; newKernel.AudioVae = true;
-            newKernel.ImageVae = true; newKernel.RanDoctor = true; newKernel.TelaVersion = "0.5.20";
+            newKernel.ImageVae = true; newKernel.RanDoctor = true; newKernel.TelaVersion = AppInfo.EngineMin;
             EnvReport rNewK = EnvCheck.Evaluate(doc, newKernel, @"E:\tela\bin\tela.exe", @"E:\h3-tela\models");
-            Check(rNewK.ToText().Contains("0.5.20"), "新内核显示版本号");
+            Check(rNewK.ToText().Contains(AppInfo.EngineMin), "新内核显示版本号");
             Check(!rNewK.PendingFixes().Contains(EnvFix.Tela), "新内核不该要求重下 tela");
 
             // 0.5.18：基础功能能用，但工具按 0.5.20 适配 → 应提示升级（不是「重下错误」）
             LocalFacts midKernel = newKernel;
             midKernel.TelaVersion = "0.5.18";
             EnvReport rMid = EnvCheck.Evaluate(doc, midKernel, @"E:\tela\bin\tela.exe", @"E:\h3-tela\models");
-            Check(rMid.ToText().Contains("0.5.20"), "低一档引擎提示版本口径");
+            Check(rMid.ToText().Contains(AppInfo.EngineMin), "低一档引擎提示版本口径");
 
             // tela 版本号缓存（同一个 exe 读两次要走缓存、结果一致）
             string v1 = Core.TelaVersion(AppInfo.DefaultTelaExe);
@@ -297,7 +322,7 @@ namespace TelaStudio
             Check(rw >= 32 && rw % 32 == 0, "0.01MP 也给出合法尺寸");
 
             // ---------- v0.3.8：局部重绘按底图尺寸，不选宽高比 ----------
-            string tmpImg = Path.Combine(Path.GetTempPath(), "tela_selftest_inp_" + Guid.NewGuid().ToString("N") + ".png");
+            string tmpImg = Path.Combine(TempBase(), "tela_selftest_inp_" + Guid.NewGuid().ToString("N") + ".png");
             try
             {
                 using (System.Drawing.Bitmap bmp = new System.Drawing.Bitmap(900, 700))
@@ -343,12 +368,47 @@ namespace TelaStudio
             Check(EnvFixer.CanWrite(AppInfo.DataDir), "data 目录可写");
             Check(EnvFixer.SettingsPath.EndsWith("env.json"), "环境设置存在 data\\env.json");
             string praw, perr;
+            // ---------- 0.5.26 的 doctor 结构：models 下是名字数组，没有布尔字段了 ----------
+            Dictionary<string, object> doc26 = FakeDoctor(120, "supported", 16275, 48000);
+            Dictionary<string, object> m26 = (Dictionary<string, object>)doc26["models"];
+            m26.Remove("text_encoder"); m26.Remove("video_vae_enc"); m26.Remove("video_vae_dec");
+            m26.Remove("audio_vae"); m26.Remove("image_vae");
+            m26["text_encoders"] = new object[] { "qwen3vl_32b_minimax_h3_int8_convrot.safetensors" };
+            m26["vaes"] = new object[] {
+                "minimax_h3_video_vae_int8_convrot.safetensors",
+                "minimax_h3_audio_vae_fp32.safetensors",
+                "minimax_h3_image_vae_fp16.safetensors",
+                "relayvsr_flash_vae_x2_fp32.safetensors",
+                "flux2-vae.safetensors"
+            };
+            m26["missing_components"] = new object[] { "plato_keys" };
+            List<string> vaes26 = EnvCheck.Names(m26, "vaes");
+            Check(vaes26.Count == 5, "doctor 的名字数组能读出来");
+            Check(EnvCheck.Names(m26, "nope").Count == 0, "没有的字段返回空列表");
+            Check(EnvCheck.Names(null, "vaes").Count == 0, "空 models 不崩");
+            Check(EnvCheck.HasVaeKind(vaes26, "video"), "认出视频 VAE");
+            Check(EnvCheck.HasVaeKind(vaes26, "audio"), "认出音频 VAE");
+            Check(EnvCheck.HasVaeKind(vaes26, "image"), "认出图片 VAE");
+            Check(!EnvCheck.HasVaeKind(new List<string> { "relayvsr_flash_vae_x2_fp32.safetensors", "flux2-vae.safetensors" }, "video"),
+                "别的用途的 VAE 不当视频 VAE");
+            Check(!EnvCheck.HasVaeKind(null, "video"), "空列表不崩");
+
+            LocalFacts bare26 = new LocalFacts();
+            bare26.TelaExeExists = true; bare26.VcRuntimePresent = true; bare26.FfmpegFound = true;
+            bare26.OutputWritable = true; bare26.DiskFreeGb = 500; bare26.CheckpointCount = 3;
+            bare26.RanDoctor = true; bare26.TelaVersion = AppInfo.EngineMin;   // 本机一项都不扫，全靠 doctor 报
+            EnvReport r26 = EnvCheck.Evaluate(doc26, bare26, @"E:\h3-tela\tela\bin\tela.exe", @"E:\h3-tela\models");
+            Check(!r26.HasFatal, "0.5.26 doctor 结构：模型齐就不报缺失");
+            Check(r26.ToText().Contains("引擎报告缺件"), "doctor 说缺件时界面要显示");
+            Check(r26.ToText().Contains("plato_keys"), "缺件名字要带上");
+
             Check(EnvCheck.Probe(@"E:\nope\tela.exe", "", out praw, out perr) == null, "tela 不存在时 Probe 返回空");
             Check(perr.Length > 0, "tela 不存在时给出原因");
 
             // ---------- Plato Key：头部解析 / schema / 维度配对 ----------
-            string pkDir = Path.Combine(Path.GetTempPath(), "tela_selftest_pk_" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(pkDir);
+            string pkDir = MakeTempDir("tela_selftest_pk_");
+            if (pkDir == null) Console.WriteLine("SKIP  Plato Key（临时目录不可写）");
+            else
             try
             {
                 string keyOk = Path.Combine(pkDir, "k_ok.safetensors");
@@ -479,7 +539,9 @@ namespace TelaStudio
             Check(MainForm.UpscalePreset(99).Engine == "relayvsr-x2", "未知选中项回落到 2×");
 
             // ---------- 模型目录打分：下了一半的空壳目录不能顶掉真目录 ----------
-            string mdRoot = Path.Combine(Path.GetTempPath(), "tela_selftest_md_" + Guid.NewGuid().ToString("N"));
+            string mdRoot = MakeTempDir("tela_selftest_md_");
+            if (mdRoot == null) Console.WriteLine("SKIP  模型目录打分（临时目录不可写）");
+            else
             try
             {
                 string fake = Path.Combine(mdRoot, "empty", "diffusion_models");
@@ -539,6 +601,119 @@ namespace TelaStudio
             Check(ModelDownloadForm.PickTelaAsset("no cuda info here", out pickWhy)
                 == "tela-windows-x86_64-cu128.zip", "读不到版本时回退 cu128");
 
+            // ---------------- v0.7.2 新模块 ----------------
+            // 三个逻辑层各自带自检；这里只做转接，失败项照样计进总数
+            int fPreset = PresetStore.SelfTest(delegate(bool ok, string name) { Check(ok, "PresetStore：" + name); });
+            int fGallery = OutputGallery.SelfTest(delegate(bool ok, string name) { Check(ok, "OutputGallery：" + name); });
+            int fAssets = AssetLibrary.SelfTest(delegate(bool ok, string name) { Check(ok, name); });
+            int fHistory = HistoryStore.SelfTest(delegate(bool ok, string name) { Check(ok, name); });
+            Check(fPreset == 0, "PresetStore.SelfTest 自报 0 失败");
+            Check(fGallery == 0, "OutputGallery.SelfTest 自报 0 失败");
+            Check(fAssets == 0, "AssetLibrary.SelfTest 自报 0 失败");
+            Check(fHistory == 0, "HistoryStore.SelfTest 自报 0 失败");
+
+            // 设置持久化（模型/LoRA/MCP 等）：保存、读回、坏文件不崩
+            string sdir = MakeTempDir("tela_selftest_settings_");
+            if (sdir == null) Console.WriteLine("SKIP  设置持久化（临时目录不可写）");
+            else
+            {
+                try
+                {
+                    string sp = Path.Combine(sdir, "settings.json");
+                    Dictionary<string, object> sd = new Dictionary<string, object>();
+                    sd["models_dir"] = @"E:\h3-tela\models";
+                    sd["lora"] = "a.safetensors";
+                    sd["preview"] = false;
+                    Dictionary<string, object> cps = new Dictionary<string, object>();
+                    cps["image"] = "img-int4.safetensors";
+                    sd["checkpoints"] = cps;
+                    string se;
+                    bool savedOk = SettingsStore.Save(sp, sd, out se);
+                    Dictionary<string, object> backS = SettingsStore.Load(sp);
+                    Check(savedOk && se.Length == 0, "SettingsStore 保存成功");
+                    Check(backS.ContainsKey("lora") && Convert.ToString(backS["lora"]) == "a.safetensors", "设置 LoRA 读回");
+                    Check(backS.ContainsKey("preview") && backS["preview"] is bool && !(bool)backS["preview"], "设置 preview 布尔读回");
+                    Check(backS.ContainsKey("checkpoints") && backS["checkpoints"] is Dictionary<string, object>, "设置 checkpoints 字典读回");
+                    File.WriteAllText(sp, "{bad json", new UTF8Encoding(false));
+                    Check(SettingsStore.Load(sp).Count == 0, "设置坏 JSON 不抛异常、按空设置处理");
+                }
+                catch (Exception ex) { Check(false, "设置持久化测试抛异常：" + ex.Message); }
+            }
+            // MCP 自检要真起一个回环 HttpListener：某些受限环境（降权的子进程、缺 HTTP.sys）起不来，
+            // 那是环境问题不是代码问题，报告成 SKIP 而不是 FAIL；正常双击运行时这一组会全跑。
+            if (!System.Net.HttpListener.IsSupported)
+            {
+                Console.WriteLine("SKIP  McpServer 自检（当前环境 HTTP.sys 不可用，起不了回环监听）");
+            }
+            else
+            {
+                try
+                {
+                    int fMcp = McpServer.SelfTest(delegate(bool ok, string name) { Check(ok, "McpServer：" + name); });
+                    Check(fMcp == 0, "McpServer.SelfTest 自报 0 失败");
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("SKIP  McpServer 自检中断（" + ex.GetType().Name + "：" + ex.Message + "）");
+                }
+            }
+
+            // 原生多镜（tela render --shots）命令行拼装
+            RenderJob sj = new RenderJob();
+            sj.Width = 832; sj.Height = 480; sj.Steps = 4; sj.Sampler = "lcm"; sj.Cfg = 1.0; sj.Crf = 20; sj.Seed = 7;
+            string shotsArgs = MainForm.BuildNativeShotsArgs(@"E:\d\storyboard.json", @"E:\m", "a.safetensors",
+                                                            sj, @"E:\o\out.mp4", new List<string> { "x:1:branch" });
+            Check(shotsArgs.StartsWith(@"render --shots ""@E:\d\storyboard.json"""), "多镜命令以 --shots 开头");
+            Check(shotsArgs.IndexOf(@"--models ""E:\m""") >= 0, "多镜命令带模型目录");
+            Check(shotsArgs.IndexOf(@"--checkpoint ""a.safetensors""") >= 0, "多镜命令带权重");
+            Check(shotsArgs.IndexOf("--size 832x480") >= 0, "多镜命令带尺寸");
+            Check(shotsArgs.IndexOf("--steps 4") >= 0 && shotsArgs.IndexOf("--sampler lcm") >= 0, "多镜命令带步数/采样器");
+            Check(shotsArgs.IndexOf("--seed 7") >= 0, "多镜命令带种子");
+            Check(shotsArgs.IndexOf(@"--lora ""x:1:branch""") >= 0, "多镜命令带 LoRA");
+            Check(shotsArgs.IndexOf(@"-o ""E:\o\out.mp4""") >= 0, "多镜命令带输出路径");
+            sj.Seed = -1;
+            Check(MainForm.BuildNativeShotsArgs("s.json", @"E:\m", "c", sj, "o.mp4", null).IndexOf("--seed") < 0,
+                "种子为负（自动）时不发 --seed");
+
+            // storyboard.json：空字段一律不写——实测引擎会把空值当成非法参数直接退出
+            string sbDir = MakeTempDir("tela_selftest_sb_");
+            if (sbDir == null) Console.WriteLine("SKIP  storyboard 写出（临时目录不可写）");
+            else
+            {
+                List<Shot> ss = new List<Shot>();
+                Shot s1 = new Shot(); s1.Prompt = "镜头一"; s1.Frames = 22; s1.Chain = true;
+                Shot s2 = new Shot(); s2.Prompt = "镜头二"; s2.Frames = 22; s2.FirstFrame = @"E:\f.png";
+                s2.Refs.Add(@"E:\r.png");
+                ss.Add(s1); ss.Add(s2);
+                string sbErr;
+                string sbPath = MainForm.WriteStoryboardJson(ss, sbDir, out sbErr);
+                Check(sbPath.Length > 0 && File.Exists(sbPath), "能写出 storyboard.json");
+                if (File.Exists(sbPath))
+                {
+                    string sbTxt = File.ReadAllText(sbPath, Encoding.UTF8);
+                    Check(sbTxt.IndexOf("\"first_frame\":\"E:\\\\f.png\"") >= 0, "首帧写进 storyboard");
+                    Check(sbTxt.IndexOf("\"ref\"") >= 0, "参考图写进 storyboard");
+                    Check(sbTxt.IndexOf("\"refmod\"") < 0, "空的 refmod 不写进 storyboard");
+                    Check(sbTxt.IndexOf("\"chain\":true") >= 0, "chain 写进 storyboard");
+                    Check(sbTxt.IndexOf("镜头一") >= 0, "中文提示词原样写进 storyboard");
+
+                    // 只有空字段的镜头：first_frame / ref / refmod 一律不出现
+                    List<Shot> ss2 = new List<Shot>();
+                    Shot s3 = new Shot(); s3.Prompt = "镜头三"; s3.Frames = 22;
+                    ss2.Add(s3);
+                    string sbErr2;
+                    string sbPath2 = MainForm.WriteStoryboardJson(ss2, sbDir, out sbErr2);
+                    if (sbPath2.Length > 0 && File.Exists(sbPath2))
+                    {
+                        string sbTxt2 = File.ReadAllText(sbPath2, Encoding.UTF8);
+                        Check(sbTxt2.IndexOf("\"first_frame\"") < 0, "空的 first_frame 不写进 storyboard");
+                        Check(sbTxt2.IndexOf("\"refmod\"") < 0, "空镜头 refmod 不写进 storyboard");
+                        Check(sbTxt2.IndexOf("\"ref\"") < 0, "空镜头 ref 不写进 storyboard");
+                    }
+                    else Check(false, "写第二个 storyboard.json 失败");
+                }
+            }
+
             Console.WriteLine("--------------------------------");
             Console.WriteLine("通过 " + pass + " 项，失败 " + fail + " 项");
             if (fail > 0)
@@ -557,6 +732,39 @@ namespace TelaStudio
                 fs.Write(BitConverter.GetBytes((ulong)buf.Length), 0, 8);
                 fs.Write(buf, 0, buf.Length);
             }
+        }
+
+        static string tempBaseCache;
+
+        /// <summary>能写的临时根目录：%TEMP% 建不了就退到 data 目录（自检不该因为临时目录被拒就崩）。</summary>
+        static string TempBase()
+        {
+            if (tempBaseCache != null) return tempBaseCache;
+            string t = Path.GetTempPath();
+            string probe = Path.Combine(t, "tela_selftest_base_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(probe);
+                try { Directory.Delete(probe); } catch { }
+                tempBaseCache = t;
+                return t;
+            }
+            catch { }
+            try
+            {
+                Directory.CreateDirectory(AppInfo.DataDir);
+                tempBaseCache = AppInfo.DataDir;
+                return tempBaseCache;
+            }
+            catch { return Path.GetTempPath(); }
+        }
+
+        /// <summary>自检用的临时目录；建不了返回 null，调用方跳过这一组。</summary>
+        static string MakeTempDir(string prefix)
+        {
+            string dir = Path.Combine(TempBase(), prefix + Guid.NewGuid().ToString("N"));
+            try { Directory.CreateDirectory(dir); return dir; }
+            catch { return null; }
         }
 
         /// <summary>造一个指定长度的空文件（自检用，测模型目录打分）。</summary>

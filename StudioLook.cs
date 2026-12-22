@@ -406,6 +406,15 @@ namespace TelaStudio
                 lb.ForeColor = Ink;
                 return;
             }
+            // ListView 默认是白底白表头，落在深色界面上就是一块白板（列表/画廊页原来就是这样）
+            if (c is ListView)
+            {
+                ListView lv = (ListView)c;
+                lv.BorderStyle = BorderStyle.None;
+                lv.BackColor = Field;
+                lv.ForeColor = Ink;
+                return;
+            }
             if (c is NumericUpDown)
             {
                 NumericUpDown n = (NumericUpDown)c;

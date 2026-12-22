@@ -304,7 +304,23 @@ namespace TelaStudio
                 int py = top + tabsH + g1;
                 tabs.SetBounds(cx, top, cw, tabsH);
                 paramPanel.SetBounds(cx, py, cw, paramH);
-                txtLog.SetBounds(cx, py + paramH + g2, cw, logH);
+                // 底部一行分左右：左＝广告/日志框（缩短靠左），右＝画面预览框
+                int bottomGap = (int)Math.Round(10 * k);
+                int previewW = (int)Math.Round((cw - bottomGap) * 0.40f);
+                if (previewW < 240) previewW = 240;
+                int logW = cw - bottomGap - previewW;
+                if (logW < 300)
+                {
+                    // 极窄时先保日志框，预览框跟着缩
+                    logW = 300;
+                    previewW = Math.Max(160, cw - bottomGap - logW);
+                    logW = Math.Max(200, cw - bottomGap - previewW);
+                }
+                int bottomY = py + paramH + g2;
+                txtLog.SetBounds(cx, bottomY, logW, logH);
+                if (previewPane != null)
+                    previewPane.SetBounds(cx + logW + bottomGap, bottomY, previewW, logH);
+                RefreshAdScale();
                 footPanel.SetBounds(0, H - footH, W, footH);
 
                 PlaceChildren(headBar, new Size(BaseW, 66));
@@ -609,6 +625,22 @@ namespace TelaStudio
         public static readonly Color ArrowGreen = Color.FromArgb(146, 236, 178);  // 浅绿箭头
 
         static readonly System.Collections.Generic.HashSet<Control> attached = new System.Collections.Generic.HashSet<Control>();
+        static readonly System.Collections.Generic.HashSet<Control> hiddenOverlay = new System.Collections.Generic.HashSet<Control>();
+
+        /// <summary>广告名片状态内容短，别显示滚动条；开始跑日志时恢复。</summary>
+        public static void SetScrollBarHidden(Control c, bool hidden)
+        {
+            if (c == null) return;
+            lock (hiddenOverlay)
+            {
+                if (hidden) hiddenOverlay.Add(c); else hiddenOverlay.Remove(c);
+            }
+        }
+
+        static bool IsScrollBarHidden(Control c)
+        {
+            lock (hiddenOverlay) return hiddenOverlay.Contains(c);
+        }
 
         /// <summary>只挂自绘滚动条/箭头（可在控件创建时直接调用，不依赖遍历）。</summary>
         public static void Attach(Control c)
@@ -777,7 +809,7 @@ namespace TelaStudio
             {
                 try
                 {
-                    bool show = target != null && target.Visible && NeedBar();
+                    bool show = target != null && target.Visible && NeedBar() && !IsScrollBarHidden(target);
                     if (Visible != show) Visible = show;
                 }
                 catch { }

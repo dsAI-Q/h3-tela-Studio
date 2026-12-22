@@ -13,13 +13,27 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.7.1";
+        public const string Version = "0.8.0";
         public const string Title = "大圣Ai · tela-Studio";
-        public const string DefaultPort = "8765";
+        // 默认连本机 tela serve 的 8765；可用环境变量 TELA_STUDIO_ENGINE_PORT 临时换口
+        // （测试/同机已有 8765 服务时用，正常启动仍走 8765）。
+        public static string DefaultPort
+        {
+            get
+            {
+                try
+                {
+                    string p = Environment.GetEnvironmentVariable("TELA_STUDIO_ENGINE_PORT");
+                    if (!string.IsNullOrEmpty(p)) return p.Trim();
+                }
+                catch { }
+                return "8765";
+            }
+        }
 
         // 版本口径：界面和分享说明都用这组，粉丝对不上版本时一眼能看出该装哪个
-        public const string EngineMin = "0.5.20";
-        public const string EngineNote = "适配 tela 0.5.20（cu128：CUDA 12.8+/R570+　cu134：CUDA 13.0+/R580+）";
+        public const string EngineMin = "0.5.26";
+        public const string EngineNote = "适配 tela 0.5.26（cu128：CUDA 12.8+/R570+　cu134：CUDA 13.0+/R580+）";
 
         /// <summary>
         /// tela.exe 默认位置：先找程序目录下的 tela/bin/tela.exe（便携布局），
@@ -245,6 +259,15 @@ namespace TelaStudio
         public int WinFrames;
         public int WinOverlap;
         public string WinBlend = "auto";
+
+        // ---- v0.7.2：tela 0.5.26 新能力（都按引擎版本开门，老引擎不发这些字段） ----
+        public string Spectral = "";           // "" | on | speed：粗到细 DCT 扩散（不能和窗口化/ControlNet/重绘同用）
+        public bool Preview;                   // 实时预览：请求里带 preview=on，跑的过程中能拉 PNG
+        public int IdleUnloadSeconds = 0;      // serve 空闲这么多秒后自动释放显存；0=不释放
+        public bool StartFree;                 // serve 启动时不加载权重，第一次请求再加载
+        public string VideoCodec = "";         // "" | libx264 | h264_nvenc | auto（serve 级默认）
+        public bool NativeShots;               // 分镜走命令行原生多镜（tela render --shots）
+        public string RunId = "";              // 本次运行唯一 id（生成记录去重用；不参与引擎请求）
     }
 
     /// <summary>分镜里的一个镜头。</summary>
@@ -537,8 +560,18 @@ namespace TelaStudio
         /// </summary>
         public static bool ServeAllowsLocalPaths(string exe)
         {
-            if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) return false;
-            string key = exe + "|" + File.GetLastWriteTimeUtc(exe).Ticks;
+            return ExeHasString(exe, "allow-local-paths");
+        }
+
+        /// <summary>
+        /// exe 二进制里有没有这个字符串：用来判断某个开关在这个引擎里是否存在。
+        /// 比跑 --help 快，也不受帮助文本改版影响（0.5.26 的 serve --help 已经不列 --allow-local-paths，
+        /// 但开关本身还在）。按「路径 + 修改时间 + 关键字」缓存。
+        /// </summary>
+        public static bool ExeHasString(string exe, string needleText)
+        {
+            if (string.IsNullOrEmpty(exe) || !File.Exists(exe) || string.IsNullOrEmpty(needleText)) return false;
+            string key = exe + "|" + File.GetLastWriteTimeUtc(exe).Ticks + "|" + needleText;
             lock (telaVerCache)
             {
                 bool known;
@@ -547,7 +580,7 @@ namespace TelaStudio
             bool found = false;
             try
             {
-                byte[] needle = Encoding.ASCII.GetBytes("allow-local-paths");
+                byte[] needle = Encoding.ASCII.GetBytes(needleText);
                 using (FileStream fs = new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                 {
                     byte[] buf = new byte[8 * 1024 * 1024];
@@ -695,6 +728,31 @@ namespace TelaStudio
             return "";
         }
 
+        /// <summary>这个引擎版本是否不低于 want（读 --version，带缓存）。</summary>
+        public static bool EngineAtLeast(string exe, string want)
+        {
+            return VersionAtLeast(TelaVersion(exe), want);
+        }
+
+        // ---------------- 0.5.21 ~ 0.5.26 新增能力（按版本开门，老引擎自动走老路） ----------------
+
+        /// <summary>0.5.26 起 /v1/videos 支持原生多镜 shots（引擎自己串行渲染并拼成一条）。</summary>
+        public static bool SupportsShots(string exe) { return EngineAtLeast(exe, "0.5.26"); }
+
+        /// <summary>0.5.26 起 /v1/videos/{id}/preview 有实时预览，/events 有 SSE 进度流。</summary>
+        public static bool SupportsPreview(string exe) { return EngineAtLeast(exe, "0.5.26"); }
+
+        /// <summary>0.5.26 起有 tela pull 配方下载（SHA256 校验，可按显卡选包）。</summary>
+        public static bool SupportsPull(string exe) { return EngineAtLeast(exe, "0.5.26"); }
+
+        /// <summary>0.5.26 起 serve 支持 --idle-unload-seconds 和 --start-free。</summary>
+        public static bool SupportsIdleUnload(string exe) { return EngineAtLeast(exe, "0.5.26"); }
+
+        /// <summary>0.5.21 起 render 支持 --metadata / --from：成片里内嵌 RenderSpec，可以回放。</summary>
+        public static bool SupportsMetadata(string exe) { return EngineAtLeast(exe, "0.5.21"); }
+
+        /// <summary>0.5.26 起旧接口 POST /render 默认关闭（404），必须走 /v1；老引擎才需要回退。</summary>
+        public static bool LegacyRenderDisabled(string exe) { return EngineAtLeast(exe, "0.5.26"); }
         /// <summary>版本号比较：VersionAtLeast("0.4.27","0.4.24") == true。</summary>
         public static bool VersionAtLeast(string have, string want)
         {
