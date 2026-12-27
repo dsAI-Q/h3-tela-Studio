@@ -267,6 +267,7 @@ namespace TelaStudio
         {
             RenderJob d = new RenderJob();
             d.Mode = s.Mode; d.TextOnly = s.TextOnly; d.Prompt = s.Prompt;
+            d.NegPrompt = s.NegPrompt;
             d.Refs = new List<string>(s.Refs);
             d.RefVideos = new List<string>(s.RefVideos);
             d.RefAudios = new List<string>(s.RefAudios);

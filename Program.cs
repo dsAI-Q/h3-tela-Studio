@@ -265,6 +265,22 @@ namespace TelaStudio
                     }
                     return;
                 }
+                // 开发用：--shot-neg 文件.png → 截图「反向提示词」对话框后退出
+                string shotNeg = Arg(args, "--shot-neg", "");
+                if (shotNeg.Length > 0)
+                {
+                    System.Windows.Forms.TextBox tbNeg;
+                    using (System.Windows.Forms.Form f = form.BuildNegativePromptFormForShot(out tbNeg))
+                    {
+                        f.Show();
+                        System.Windows.Forms.Application.DoEvents();
+                        System.Threading.Thread.Sleep(700);
+                        System.Windows.Forms.Application.DoEvents();
+                        SaveShot(f, shotNeg);
+                        f.Close();
+                    }
+                    return;
+                }
                 // 开发用：--shot 文件.png → 显示窗口、等布局稳定、截图后自己退出（不用外部截图工具）
                 string shotPath = Arg(args, "--shot", "");
                 if (shotPath.Length > 0)

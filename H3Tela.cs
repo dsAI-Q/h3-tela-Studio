@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.8.0";
+        public const string Version = "0.8.1";
         public const string Title = "大圣Ai · tela-Studio";
         // 默认连本机 tela serve 的 8765；可用环境变量 TELA_STUDIO_ENGINE_PORT 临时换口
         // （测试/同机已有 8765 服务时用，正常启动仍走 8765）。
@@ -195,6 +195,7 @@ namespace TelaStudio
         public string Mode = "ref2va";          // ref2va | fl2va | image
         public bool TextOnly;                   // ref2va 页一张参考都没选 = 文生视频（T2VA）
         public string Prompt = "";
+        public string NegPrompt = "";           // 反向提示词（可选；不发则引擎在 CFG>1 时拒）
         public List<string> Refs = new List<string>();      // Ref2VA 参考图（最多 9）
         public List<string> RefVideos = new List<string>(); // 参考视频（最多 3，含音频轨）
         public List<string> RefAudios = new List<string>(); // 参考音频（最多 3）
@@ -293,6 +294,28 @@ namespace TelaStudio
     public static class Core
     {
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 };
+
+        // ---------------- 反向提示词 ----------------
+        /// <summary>tela 的 CFG>1 要求请求带非空 prompt_neg，否则直接 400（0.5.26 实测）。
+        /// 用户没填反向词时用这个通用反向词兜底，保证 CFG>1 也能跑；用户填了就优先用用户的。</summary>
+        public const string DefaultPromptNeg = "blurry, deformed, low quality, jitter, artifacts";
+
+        /// <summary>
+        /// 这次请求实际要发的 prompt_neg：用户填了用用户的；没填且 CFG>1 用内置默认反向词
+        /// （autoFilled=true，调用方写日志说明）；没填且 CFG<=1 返回空（不发）。
+        /// </summary>
+        public static string PromptNegForRequest(string userNeg, double cfg, out bool autoFilled)
+        {
+            string t = (userNeg ?? "").Trim();
+            autoFilled = false;
+            if (t.Length > 0) return t;
+            if (cfg > 1.0)
+            {
+                autoFilled = true;
+                return DefaultPromptNeg;
+            }
+            return "";
+        }
 
         // ---------------- HTTP ----------------
 

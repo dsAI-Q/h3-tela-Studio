@@ -46,7 +46,8 @@ namespace TelaStudio
 
         /// <summary>拼 tela render --shots 的命令行（抽出来是为了自检能覆盖）。</summary>
         public static string BuildNativeShotsArgs(string storyboardPath, string modelsDir, string checkpoint,
-                                                 RenderJob job, string outPath, IList<string> loraSpecs)
+                                                 RenderJob job, string outPath, IList<string> loraSpecs,
+                                                 string negPromptFile = null, string negPromptText = null)
         {
             string a = "render --shots \"@" + storyboardPath + "\"";
             a += " --models \"" + modelsDir + "\"";
@@ -55,6 +56,11 @@ namespace TelaStudio
             a += " --steps " + job.Steps;
             a += " --sampler " + job.Sampler;
             a += " --cfg " + job.Cfg.ToString("0.00", CultureInfo.InvariantCulture);
+            // CFG>1 时 tela 要求非空 --prompt-neg；中文写 @文件 传，避免命令行编码乱码
+            if (!string.IsNullOrEmpty(negPromptFile))
+                a += " --prompt-neg \"@" + negPromptFile + "\"";
+            else if (!string.IsNullOrEmpty(negPromptText))
+                a += " --prompt-neg \"" + negPromptText.Replace("\"", "\\\"") + "\"";
             a += " --crf " + job.Crf;
             if (job.Seed > 0) a += " --seed " + job.Seed;
             if (loraSpecs != null)
@@ -75,6 +81,7 @@ namespace TelaStudio
             }
 
             string err;
+            string negTempFile = "";
             string sbPath = WriteStoryboardJson(job.Shots, AppInfo.DataDir, out err);
             if (sbPath.Length == 0) { Finish(false, "写 storyboard.json 失败：" + err); return; }
             Log("已写分镜文件：" + sbPath + "（" + job.Shots.Count + " 个镜头）");
@@ -92,8 +99,21 @@ namespace TelaStudio
 
             string outPath = Core.UniquePath(job.OutputPath);
             job.OutputPath = outPath;   // 生成记录要知道最终成片落在哪
-            string args = BuildNativeShotsArgs(sbPath, modelsDir, checkpoint, job, outPath, loraSpecs);
+            // 反向提示词：用户填了用用户的；CFG>1 没填则补默认反向词，保证引擎不报 400
+            bool negAuto;
+            string negText = Core.PromptNegForRequest(job.NegPrompt, job.Cfg, out negAuto);
+            string negFile = "";
+            if (negText.Length > 0)
+            {
+                if (negAuto) Log("反向提示词为空：CFG " + job.Cfg.ToString("0.0") + " 自动使用默认反向词（" + negText + "）");
+                negFile = Path.Combine(Path.GetTempPath(), "tela_neg_" + Guid.NewGuid().ToString("N") + ".txt");
+                try { File.WriteAllText(negFile, negText, new UTF8Encoding(false)); }
+                catch { negFile = ""; }
+            }
+            string args = BuildNativeShotsArgs(sbPath, modelsDir, checkpoint, job, outPath, loraSpecs,
+                                               negFile, negFile.Length == 0 ? negText : null);
             Log("命令：tela " + args);
+            negTempFile = negFile;
 
             ProcessStartInfo si = new ProcessStartInfo(exe, args);
             si.UseShellExecute = false;
@@ -142,6 +162,10 @@ namespace TelaStudio
             }
             catch (Exception ex)
             {
+                if (!string.IsNullOrEmpty(negTempFile))
+                {
+                    try { if (File.Exists(negTempFile)) File.Delete(negTempFile); } catch { }
+                }
                 Finish(false, "启动 tela render 失败：" + ex.Message);
                 return;
             }
@@ -181,6 +205,10 @@ namespace TelaStudio
             finally
             {
                 try { p.Dispose(); } catch { }
+                if (!string.IsNullOrEmpty(negTempFile))
+                {
+                    try { if (File.Exists(negTempFile)) File.Delete(negTempFile); } catch { }
+                }
             }
         }
     }

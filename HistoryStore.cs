@@ -44,6 +44,7 @@ namespace TelaStudio
             if (j == null) return;
             if (j.Mode == null) j.Mode = "ref2va";
             if (j.Prompt == null) j.Prompt = "";
+            if (j.NegPrompt == null) j.NegPrompt = "";
             if (j.Refs == null) j.Refs = new List<string>();
             if (j.RefVideos == null) j.RefVideos = new List<string>();
             if (j.RefAudios == null) j.RefAudios = new List<string>();
@@ -176,6 +177,7 @@ namespace TelaStudio
                 RenderJob j = new RenderJob();
                 j.Mode = "ref2va";
                 j.Prompt = "测试提示词\n第二行";
+                j.NegPrompt = "blurry, low quality";
                 j.Width = 832; j.Height = 480; j.Frames = 39; j.Steps = 4; j.Seed = 7;
                 j.Loras.Add(new LoraPick("a.safetensors", 0.8));
                 j.Refs.Add("ref.png");
@@ -192,6 +194,7 @@ namespace TelaStudio
                 List<HistoryEntry> back = Load(file, out e);
                 ck(back.Count == 1 && back[0].Star, "收藏标记读回");
                 ck(back.Count == 1 && back[0].Job != null && back[0].Job.Prompt == j.Prompt, "提示词读回");
+                ck(back.Count == 1 && back[0].Job != null && back[0].Job.NegPrompt == "blurry, low quality", "反向提示词读回");
                 ck(back.Count == 1 && back[0].Job != null && back[0].Job.Frames == 39 && back[0].Job.Seed == 7, "尺寸/步数/种子读回");
                 ck(back.Count == 1 && back[0].Job != null && back[0].Job.Loras.Count == 1 && back[0].Job.Loras[0].Strength == 0.8, "LoRA 读回");
                 ck(back.Count == 1 && back[0].Job != null && back[0].Job.Shots.Count == 1 && back[0].Job.Shots[0].Prompt == "镜一", "分镜读回");

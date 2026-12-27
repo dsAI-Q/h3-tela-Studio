@@ -71,6 +71,9 @@ namespace TelaStudio
         // 「队列与画廊」页的「加入队列」要取生成页参数，但点按钮时当前页是 queue，
         // 所以记住离开前的生成页，点击时临时切回去拍参数快照再切回来。
         string lastGenMode = "ref2va";
+        // 反向提示词（所有生成页共用；CFG>1 时引擎必须收到非空 prompt_neg）
+        Button btnNegPrompt;
+        string promptNeg = "";
         // 多 LoRA：主下拉是第 1 个（强度 1.0），这里存第 2~5 个
         Button btnMoreLoras;
         List<LoraPick> extraLoras = new List<LoraPick>();
@@ -1536,11 +1539,17 @@ namespace TelaStudio
             cboQuality.SelectedIndexChanged += delegate { ApplyQualityPreset(); };
             p.Controls.Add(cboQuality);
 
-            Label qh = new Label();
-            qh.Text = "有重影 → 用「质量档」";
-            qh.ForeColor = Color.Gray;
-            qh.SetBounds(662, y, 200, 20);
-            p.Controls.Add(qh);
+            ToolTip tipQuality = new ToolTip();
+            tipQuality.SetToolTip(cboQuality, "有重影 → 用「质量档」（标准/高质量会把 CFG 设成 3.0）");
+
+            btnNegPrompt = new Button();
+            btnNegPrompt.Text = "反向提示词…";
+            btnNegPrompt.SetBounds(662, y - 4, 140, 26);
+            btnNegPrompt.Click += delegate { EditNegativePrompt(); };
+            p.Controls.Add(btnNegPrompt);
+            ToolTip tipNeg = new ToolTip();
+            tipNeg.SetToolTip(btnNegPrompt, "可选，所有生成页共用；设置后随请求发送 prompt_neg。\r\n"
+                + "留空也能生成：CFG>1 且留空时会自动使用默认反向词。");
 
             // ---- 第 5 行：参考缓存 + 显存/内存预算 ----
             MkLabel(p, "参考缓存", 10, 154);
@@ -1609,6 +1618,98 @@ namespace TelaStudio
             AddStretch(btnPickModels, StretchMode.MoveX);
             AddStretch(lblLoraHint, StretchMode.MoveX);
             AddStretch(cboQuality, StretchMode.W);
+        }
+
+        void SetNegPrompt(string v)
+        {
+            promptNeg = (v ?? "").Trim();
+            RefreshNegPromptButton();
+        }
+
+        void RefreshNegPromptButton()
+        {
+            if (btnNegPrompt == null) return;
+            btnNegPrompt.Text = promptNeg.Length > 0 ? "反向提示词✓" : "反向提示词…";
+        }
+
+        /// <summary>编辑反向提示词（所有生成页共用；留空也能跑，CFG>1 时在请求里补默认反向词）。</summary>
+        Form CreateNegativePromptForm(TextBox tb)
+        {
+            Form f = new Form();
+            f.Text = "反向提示词";
+            f.Font = this.Font;
+            f.BackColor = Color.FromArgb(245, 247, 247);
+            f.FormBorderStyle = FormBorderStyle.FixedDialog;
+            f.StartPosition = FormStartPosition.CenterParent;
+            f.MaximizeBox = false;
+            f.MinimizeBox = false;
+            f.ShowInTaskbar = false;
+            f.ClientSize = new Size(600, 300);
+
+            Label l1 = new Label();
+            l1.AutoSize = false;
+            l1.Text = "反向提示词（可选，所有生成页共用）";
+            l1.SetBounds(14, 12, 560, 22);
+            f.Controls.Add(l1);
+
+            Label l2 = new Label();
+            l2.AutoSize = false;
+            l2.ForeColor = Color.FromArgb(90, 100, 110);
+            l2.Text = "留空也能生成：CFG > 1 且留空时，会自动使用默认反向词，不会报错。\r\n"
+                + "填了就按你填的发给引擎。";
+            l2.SetBounds(14, 36, 560, 38);
+            f.Controls.Add(l2);
+
+            tb.Multiline = true;
+            tb.ScrollBars = ScrollBars.Vertical;
+            tb.AcceptsReturn = true;
+            tb.Text = promptNeg ?? "";
+            tb.SetBounds(14, 80, 570, 160);
+            tb.HideSelection = false;
+            f.Controls.Add(tb);
+
+            Button clear = new Button();
+            clear.Text = "清空";
+            clear.SetBounds(14, 254, 84, 28);
+            clear.Click += delegate { tb.Text = ""; };
+            f.Controls.Add(clear);
+
+            Button ok = new Button();
+            ok.Text = "确定";
+            ok.SetBounds(408, 254, 84, 28);
+            ok.DialogResult = DialogResult.OK;
+            f.Controls.Add(ok);
+
+            Button cancel = new Button();
+            cancel.Text = "取消";
+            cancel.SetBounds(500, 254, 84, 28);
+            cancel.DialogResult = DialogResult.Cancel;
+            f.Controls.Add(cancel);
+
+            f.CancelButton = cancel;
+            return f;
+        }
+
+        public Form BuildNegativePromptFormForShot(out TextBox tb)
+        {
+            tb = new TextBox();
+            Form f = CreateNegativePromptForm(tb);
+            f.StartPosition = FormStartPosition.CenterScreen;
+            return f;
+        }
+
+        void EditNegativePrompt()
+        {
+            TextBox tb = new TextBox();
+            using (Form f = CreateNegativePromptForm(tb))
+            {
+                if (f.ShowDialog(this) == DialogResult.OK)
+                {
+                    SetNegPrompt(tb.Text);
+                    Log(promptNeg.Length > 0 ? "反向提示词已设置（" + promptNeg.Length + " 字）"
+                        : "反向提示词已清空（CFG>1 时自动使用默认反向词）");
+                }
+            }
         }
 
         /// <summary>选「质量档」自动套采样器/步数/CFG。</summary>
@@ -2702,6 +2803,7 @@ namespace TelaStudio
             RenderJob j = new RenderJob();
             j.Mode = CurrentMode();
             j.Prompt = PromptFor(j.Mode);
+            j.NegPrompt = (promptNeg ?? "").Trim();
             if (j.Mode != "board" && j.Prompt.Length == 0) { MessageBox.Show(this, "请先填提示词", "提示"); return null; }
             if (j.Mode == "ref2va")
             {
@@ -3318,6 +3420,11 @@ namespace TelaStudio
                 }
                 body["sampler"] = job.Sampler;
                 body["cfg"] = job.Cfg;
+                // tela 的 CFG>1 要求非空 prompt_neg（0.5.26 实测 400）；没填反向词就补内置默认反向词，不拦生成
+                bool negAuto;
+                string negForReq = Core.PromptNegForRequest(job.NegPrompt, job.Cfg, out negAuto);
+                if (negForReq.Length > 0) body["prompt_neg"] = negForReq;
+                if (negAuto) Log("反向提示词为空：CFG " + job.Cfg.ToString("0.0") + " 自动使用默认反向词（" + negForReq + "）");
                 body["crf"] = job.Crf;
                 // 显存预算：0.5.20 起 HTTP 不收（会 400），只能 serve 启动时给；老引擎仍走请求体
                 if (!capsAtServe && !string.IsNullOrEmpty(job.VramBudget) && job.VramBudget != "auto")
@@ -3648,6 +3755,9 @@ namespace TelaStudio
             {
                 Log("分镜：" + n + " 个镜头，合计 " + Core.FramesToSeconds(job.Frames).ToString("0.0") + " 秒　"
                     + job.Width + "×" + job.Height + " / " + job.Steps + " 步 / " + job.Sampler);
+                bool negAutoSb;
+                string negSb = Core.PromptNegForRequest(job.NegPrompt, job.Cfg, out negAutoSb);
+                if (negAutoSb) Log("反向提示词为空：CFG " + job.Cfg.ToString("0.0") + " 自动使用默认反向词（" + negSb + "）");
                 string prevPart = "";
                 for (int i = 0; i < n; i++)
                 {
@@ -3662,6 +3772,7 @@ namespace TelaStudio
                     body["steps"] = job.Steps;
                     body["sampler"] = job.Sampler;
                     body["cfg"] = job.Cfg;
+                    if (negSb.Length > 0) body["prompt_neg"] = negSb;
                     body["crf"] = job.Crf;
                     if (!serve.CapsAtServe && !string.IsNullOrEmpty(job.VramBudget) && job.VramBudget != "auto")
                         body["vram_budget"] = job.VramBudget;

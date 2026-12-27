@@ -658,6 +658,13 @@ namespace TelaStudio
                 }
             }
 
+            // 反向提示词：任何 CFG 下没填都不拦生成；CFG>1 时由请求层补默认反向词
+            bool negAuto;
+            Check(Core.PromptNegForRequest("", 1.0, out negAuto) == "" && !negAuto, "CFG=1 没填反向词不发 prompt_neg");
+            Check(Core.PromptNegForRequest("", 3.0, out negAuto) == Core.DefaultPromptNeg && negAuto, "CFG>1 没填反向词自动补默认反向词");
+            Check(Core.PromptNegForRequest("   ", 2.0, out negAuto) == Core.DefaultPromptNeg && negAuto, "纯空格反向词按未填处理");
+            Check(Core.PromptNegForRequest("blurry", 3.0, out negAuto) == "blurry" && !negAuto, "用户反向词优先");
+
             // 原生多镜（tela render --shots）命令行拼装
             RenderJob sj = new RenderJob();
             sj.Width = 832; sj.Height = 480; sj.Steps = 4; sj.Sampler = "lcm"; sj.Cfg = 1.0; sj.Crf = 20; sj.Seed = 7;
@@ -674,6 +681,12 @@ namespace TelaStudio
             sj.Seed = -1;
             Check(MainForm.BuildNativeShotsArgs("s.json", @"E:\m", "c", sj, "o.mp4", null).IndexOf("--seed") < 0,
                 "种子为负（自动）时不发 --seed");
+            string shotsArgsNeg = MainForm.BuildNativeShotsArgs("s.json", @"E:\m", "c", sj, "o.mp4", null,
+                                                               @"E:\d\neg.txt", null);
+            Check(shotsArgsNeg.IndexOf(@"--prompt-neg ""@E:\d\neg.txt""") >= 0, "多镜命令带反向提示词文件");
+            string shotsArgsNegText = MainForm.BuildNativeShotsArgs("s.json", @"E:\m", "c", sj, "o.mp4", null,
+                                                                    null, "blurry");
+            Check(shotsArgsNegText.IndexOf(@"--prompt-neg ""blurry""") >= 0, "多镜命令无文件时带反向词文本");
 
             // storyboard.json：空字段一律不写——实测引擎会把空值当成非法参数直接退出
             string sbDir = MakeTempDir("tela_selftest_sb_");

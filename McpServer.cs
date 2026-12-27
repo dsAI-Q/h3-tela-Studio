@@ -1079,7 +1079,14 @@ namespace TelaStudio
             if (frames.HasValue) payload["frames"] = frames.Value;
             if (steps.HasValue) payload["steps"] = steps.Value;
             if (sampler != null) payload["sampler"] = sampler;
-            if (cfg.HasValue) payload["cfg"] = cfg.Value;
+            if (cfg.HasValue)
+            {
+                payload["cfg"] = cfg.Value;
+                // CFG>1 时引擎要求非空反向词；MCP 没暴露该参数，补默认反向词保证能生成
+                bool negAuto;
+                string neg = Core.PromptNegForRequest("", cfg.Value, out negAuto);
+                if (neg.Length > 0) payload["prompt_neg"] = neg;
+            }
             if (seed.HasValue) payload["seed"] = seed.Value;
             if (crf.HasValue) payload["crf"] = crf.Value;
             if (refs != null) payload["refs"] = refs.ToArray();
@@ -1104,7 +1111,13 @@ namespace TelaStudio
             payload["prompt"] = prompt;
             if (size != null) payload["size"] = size;
             if (steps.HasValue) payload["steps"] = steps.Value;
-            if (cfg.HasValue) payload["cfg"] = cfg.Value;
+            if (cfg.HasValue)
+            {
+                payload["cfg"] = cfg.Value;
+                bool negAuto;
+                string neg = Core.PromptNegForRequest("", cfg.Value, out negAuto);
+                if (neg.Length > 0) payload["prompt_neg"] = neg;
+            }
             if (seed.HasValue) payload["seed"] = seed.Value;
             if (useEdits) payload["refs"] = refs.ToArray();
             payload["response_format"] = "b64_json";
@@ -1793,6 +1806,9 @@ namespace TelaStudio
                 Dictionary<string, object> payload = probe.BuildVideoRequest(okVideo);
                 report(payload.ContainsKey("prompt") && payload.ContainsKey("refs") && payload.ContainsKey("size"), "MCP 视频请求包含已给字段");
                 report(!payload.ContainsKey("options") && !payload.ContainsKey("quant") && !payload.ContainsKey("vram_budget"), "MCP 视频请求不带非白名单字段");
+                report(payload.ContainsKey("prompt_neg") && Convert.ToString(payload["prompt_neg"]) == Core.DefaultPromptNeg, "MCP 视频 CFG>1 自动补默认反向词");
+                Dictionary<string, object> lowCfgVideo = WithArg(okVideo, "cfg", 1.0);
+                report(!probe.BuildVideoRequest(lowCfgVideo).ContainsKey("prompt_neg"), "MCP 视频 CFG=1 不发反向词");
 
                 report(ThrowsRpc(delegate { probe.BuildVideoRequest(WithArg(okVideo, "frames", 0)); }), "MCP 拒绝 frames=0");
                 report(ThrowsRpc(delegate { probe.BuildVideoRequest(WithArg(okVideo, "frames", 2001)); }), "MCP 拒绝 frames=2001");
@@ -1822,6 +1838,10 @@ namespace TelaStudio
                 okImage["cfg"] = 1.5;
                 Dictionary<string, object> imgPayload = probe.BuildImageRequest(okImage, out useEdits, out fileName);
                 report(!useEdits && imgPayload.ContainsKey("response_format") && imgPayload.ContainsKey("output_format"), "MCP 图片请求默认走 generations 且带 b64_json/png");
+                report(imgPayload.ContainsKey("prompt_neg") && Convert.ToString(imgPayload["prompt_neg"]) == Core.DefaultPromptNeg, "MCP 图片 CFG>1 自动补默认反向词");
+                Dictionary<string, object> lowCfgImage = WithArg(okImage, "cfg", 1.0);
+                bool lowUseEdits; string lowFile;
+                report(!probe.BuildImageRequest(lowCfgImage, out lowUseEdits, out lowFile).ContainsKey("prompt_neg"), "MCP 图片 CFG=1 不发反向词");
                 Dictionary<string, object> imgRefs = new Dictionary<string, object>();
                 imgRefs["prompt"] = "edit it";
                 imgRefs["refs"] = new object[] { inside };

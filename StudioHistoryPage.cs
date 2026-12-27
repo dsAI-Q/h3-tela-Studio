@@ -575,6 +575,7 @@ namespace TelaStudio
             string useMode = CurrentMode();
             TextBox pb = PromptBoxForMode(useMode);
             if (pb != null) pb.Text = j.Prompt ?? "";
+            SetNegPrompt(j.NegPrompt ?? "");
 
             if (j.Width > 0) SetNum(numW, j.Width);
             if (j.Height > 0) SetNum(numH, j.Height);

@@ -141,6 +141,7 @@ namespace TelaStudio
             Dictionary<string, object> d = new Dictionary<string, object>();
             Put(d, "mode", CurrentMode());
             Put(d, "prompt", PromptFor(CurrentMode()));
+            Put(d, "prompt_neg", promptNeg ?? "");
             Put(d, "width", (int)numW.Value);
             Put(d, "height", (int)numH.Value);
             Put(d, "frames", (int)Math.Round((double)numSec.Value * 24));
@@ -251,6 +252,7 @@ namespace TelaStudio
                 TextBox pb = PromptBoxForMode(CurrentMode());
                 if (pb != null) pb.Text = prompt;
             }
+            if (f.ContainsKey("prompt_neg")) SetNegPrompt(GetText(f, "prompt_neg", ""));
             if (f.ContainsKey("width")) SetNum(numW, GetInt(f, "width", (int)numW.Value));
             if (f.ContainsKey("height")) SetNum(numH, GetInt(f, "height", (int)numH.Value));
             if (f.ContainsKey("frames"))
