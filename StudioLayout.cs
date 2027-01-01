@@ -168,9 +168,10 @@ namespace TelaStudio
                 designParent[c] = designSize;
                 if (c is TabPage)
                 {
-                    // 页签的矩形由 TabControl 管理；所有页统一按 1010×347 的设计尺寸记
-                    designBounds[c] = new Rectangle(0, 0, PageW, PageH);
-                    SnapshotLayout(c, new Size(PageW, PageH));
+                    // 页签的矩形由 TabControl 管理；MAGI-2 页更高（参考图/视频/音频区），其余页 1010×347
+                    int ph = (c == tabMagi) ? Magi2PageDesignH : PageH;
+                    designBounds[c] = new Rectangle(0, 0, PageW, ph);
+                    SnapshotLayout(c, new Size(PageW, ph));
                     continue;
                 }
                 designBounds[c] = c.Bounds;
@@ -293,6 +294,19 @@ namespace TelaStudio
             int paramH = (int)Math.Round(226 * vy);
             int logH = Math.Max(60, avail - g1 - g2 - tabsH - paramH);
 
+            // MAGI-2 页签用自己的参数控件：下面那块 H3 的「宽高比 / 百万像素 / 模型 …」整块不要。
+            // 参考图/视频/音频区要更多高度：从日志/预览那里让出一段给页签（用户要求）。
+            bool noParams = tabMagi != null && tabs.SelectedTab == tabMagi;
+            if (noParams)
+            {
+                int wantTabs = (int)Math.Round((Magi2PageDesignH + 9) * vy);
+                int maxTabs = Math.Max(80, avail - g1 - g2 - 60);
+                if (wantTabs > maxTabs) wantTabs = maxTabs;
+                tabsH = wantTabs;
+                logH = Math.Max(60, avail - g1 - g2 - tabsH);
+                paramH = 0;
+            }
+
             bool old = layoutReady;
             layoutReady = false;              // 摆的过程中别被自己的 Resize 再叫一遍
             SuspendLayout();
@@ -303,6 +317,7 @@ namespace TelaStudio
                 adPanel.SetBounds(adX, top, adW, bottom - top);
                 int py = top + tabsH + g1;
                 tabs.SetBounds(cx, top, cw, tabsH);
+                paramPanel.Visible = !noParams;
                 paramPanel.SetBounds(cx, py, cw, paramH);
                 // 底部一行分左右：左＝广告/日志框（缩短靠左），右＝画面预览框
                 int bottomGap = (int)Math.Round(10 * k);
@@ -326,8 +341,11 @@ namespace TelaStudio
                 PlaceChildren(headBar, new Size(BaseW, 66));
                 PlaceChildren(navPanel, new Size(168, 780));
                 PlaceChildren(adPanel, new Size(118, 780));
-                PlaceChildren(paramPanel, new Size(1018, 226));
-                FlowRows(paramPanel);
+                if (!noParams)
+                {
+                    PlaceChildren(paramPanel, new Size(1018, 226));
+                    FlowRows(paramPanel);
+                }
                 PlaceChildren(footPanel, new Size(BaseW, 70));
                 PlaceQr();
             }
@@ -360,7 +378,7 @@ namespace TelaStudio
             }
             if (!changed) return;
             foreach (TabPage p in tabs.TabPages)
-                if (!p.IsDisposed) PlaceChildren(p, new Size(PageW, PageH));
+                if (!p.IsDisposed) PlaceChildren(p, new Size(PageW, p == tabMagi ? Magi2PageDesignH : PageH));
         }
 
         /// <summary>已经压到底层的标签（只压一次，别每次布局都重排队列）。</summary>

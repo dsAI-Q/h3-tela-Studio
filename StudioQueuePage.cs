@@ -62,6 +62,8 @@ namespace TelaStudio
         Label lblGalleryInfo;
         NumericUpDown numQueueCount;
         CheckBox chkQueueSeedStep;
+        CheckBox chkQueueFreeEach;
+        volatile bool queueFreeEach;
 
         readonly List<RenderJob> jobQueue = new List<RenderJob>();
         readonly List<GalleryItem> galleryItems = new List<GalleryItem>();
@@ -137,10 +139,16 @@ namespace TelaStudio
 
             Label q2 = new Label();
             q2.ForeColor = Color.Gray;
-            q2.SetBounds(12, 274, 490, 70);
+            q2.SetBounds(12, 274, 490, 42);
             q2.Text = "加入队列时会把参数拍成快照：之后改界面不影响已排队的条目。\r\n"
                 + "队列里每条都按「开始生成」的全部预检走一遍；中途点底部「取消」会打断当前这条并停掉整个队列。";
             tabQueue.Controls.Add(q2);
+
+            chkQueueFreeEach = new CheckBox();
+            chkQueueFreeEach.Text = "每条结束后释放显存（/free，下一条重新加载权重）";
+            chkQueueFreeEach.SetBounds(12, 318, 470, 24);
+            chkQueueFreeEach.Checked = true;
+            tabQueue.Controls.Add(chkQueueFreeEach);
 
             // ---------------- 右：输出画廊 ----------------
             Label g0 = new Label();
@@ -263,7 +271,7 @@ namespace TelaStudio
         }
 
         /// <summary>深拷贝一条任务：队列里的条目必须是快照，不能跟着界面/分镜对象一起变。</summary>
-        static RenderJob CloneJob(RenderJob s)
+        internal static RenderJob CloneJob(RenderJob s)
         {
             RenderJob d = new RenderJob();
             d.Mode = s.Mode; d.TextOnly = s.TextOnly; d.Prompt = s.Prompt;
@@ -307,6 +315,16 @@ namespace TelaStudio
             d.IdleUnloadSeconds = s.IdleUnloadSeconds; d.StartFree = s.StartFree;
             d.VideoCodec = s.VideoCodec; d.NativeShots = s.NativeShots;
             d.RunId = s.RunId;
+            d.Magi2Root = s.Magi2Root; d.Magi2Exe = s.Magi2Exe; d.Magi2Model = s.Magi2Model ?? "";
+            d.Magi2TextEncoder = s.Magi2TextEncoder ?? "";
+            d.Magi2Mode = s.Magi2Mode;
+            d.Magi2Image = s.Magi2Image; d.Magi2Lora = s.Magi2Lora;
+            d.Magi2Images = new List<string>(s.Magi2Images ?? new List<string>());
+            d.Magi2Video = s.Magi2Video; d.Magi2AudioRef = s.Magi2AudioRef;
+            d.Magi2LoraStrength = s.Magi2LoraStrength; d.Magi2Fps = s.Magi2Fps;
+            d.Magi2Audio = s.Magi2Audio; d.Magi2Spark = s.Magi2Spark;
+            d.Magi2Preview = s.Magi2Preview;
+            d.Magi2VramGb = s.Magi2VramGb; d.Magi2RamGb = s.Magi2RamGb;
             return d;
         }
 
@@ -327,14 +345,18 @@ namespace TelaStudio
                     if (!IsGenerationMode(gm) || !SelectTab(gm))
                     {
                         MessageBox.Show(this, "还没在生成页配过参数。\r\n\r\n"
-                            + "先去左侧「多模态参考 / 首尾帧 / AI 生图 / 视频改写 / 分镜」把参数配好，再回这一页点「加入队列」。", "提示");
+                            + "先去左侧「多模态参考 / 首尾帧 / AI 生图 / 视频改写 / 分镜 / MAGI-2 生视频」把参数配好，再回这一页点「加入队列」。", "提示");
                         return;
                     }
                     SyncMode();   // 确保该页的参数组（百万像素 / 局部重绘预设等）已同步
                 }
-                baseJob = BuildJob();
-                if (baseJob == null) return;                 // BuildJob 自己已经弹过提示
-                baseJob.Checkpoint = CurrentCheckpointForMode();
+                if (gm == "magi2") baseJob = BuildMagi2JobFromUi();
+                else
+                {
+                    baseJob = BuildJob();
+                    if (baseJob == null) return;             // BuildJob 自己已经弹过提示
+                    baseJob.Checkpoint = CurrentCheckpointForMode();
+                }
             }
             finally
             {
@@ -349,6 +371,13 @@ namespace TelaStudio
                 try { tabs.SelectedTab = restore; SyncMode(); } catch { }
             }
 
+            EnqueueJobCopies(baseJob);
+        }
+
+        /// <summary>把一份参数快照按「条数 / 种子+1」复制成 n 条排队（H3 和 MAGI-2 共用）。</summary>
+        void EnqueueJobCopies(RenderJob baseJob)
+        {
+            if (baseJob == null) return;
             int n = (int)numQueueCount.Value;
             bool step = chkQueueSeedStep.Checked;
             int baseSeed = baseJob.Seed;
@@ -380,7 +409,7 @@ namespace TelaStudio
                     if (p.Length > 30) p = p.Substring(0, 30) + "…";
                     ListViewItem it = new ListViewItem((i + 1).ToString());
                     it.SubItems.Add(p);
-                    it.SubItems.Add(j.Frames + "/" + j.Steps);
+                    it.SubItems.Add((j.Mode == "magi2" ? "MAGI-2 " : "") + j.Frames + "/" + j.Steps);
                     it.SubItems.Add(j.Seed.ToString());
                     it.SubItems.Add(Path.GetFileName(j.OutputPath));
                     it.Tag = i;
@@ -406,15 +435,23 @@ namespace TelaStudio
         {
             if (worker != null && worker.IsAlive) { Log("已有任务在跑"); return; }
             if (jobQueue.Count == 0) { MessageBox.Show(this, "队列是空的：先在生成页把参数配好，再点「加入队列」", "提示"); return; }
+            bool hasH3 = false;
+            for (int i = 0; i < jobQueue.Count; i++)
+                if (jobQueue[i] != null && jobQueue[i].Mode != "magi2") { hasH3 = true; break; }
             string exe = txtTela.Text.Trim();
-            if (!File.Exists(exe)) { MessageBox.Show(this, "找不到 tela.exe，请先选程序", "提示"); return; }
             string md = txtModels.Text.Trim();
-            if (!Directory.Exists(Path.Combine(md, "diffusion_models"))) { MessageBox.Show(this, "模型目录不对：缺 diffusion_models", "提示"); return; }
+            if (hasH3)
+            {
+                if (!File.Exists(exe)) { MessageBox.Show(this, "找不到 tela.exe，请先选程序", "提示"); return; }
+                if (!Directory.Exists(Path.Combine(md, "diffusion_models"))) { MessageBox.Show(this, "模型目录不对：缺 diffusion_models", "提示"); return; }
+            }
 
             queueStop = false;
             cancelRequested = false;
+            queueFreeEach = chkQueueFreeEach != null && chkQueueFreeEach.Checked;
             BeginRunLog();          // 队列从名片切到运行日志（否则 Log 在 showingAd 时被静默）
             btnStart.Enabled = false;
+            if (btnMagiStart != null) btnMagiStart.Enabled = false;
             btnCancel.Enabled = true;
             bar.Style = ProgressBarStyle.Marquee;
             bar.MarqueeAnimationSpeed = 30;
@@ -443,9 +480,36 @@ namespace TelaStudio
                     warnedLowMem = false;
                     runStart = DateTime.Now;
                     lastJobOk = false;
-                    try { RunWorker(exe, modelsDir, job.Checkpoint, job); }
+                    try
+                    {
+                        // MAGI-2 是独立 tela render 命令行（0.6.3 多量化版）；其余走 H3 的 serve 流程。
+                        if (job.Mode == "magi2") RunMagi2Job(job);
+                        else RunWorker(exe, modelsDir, job.Checkpoint, job);
+                    }
                     catch (Exception ex) { Log("队列这一条异常：" + ex.Message); }
                     if (lastJobOk) okCount++; else failCount++;
+                    if (i + 1 < jobQueue.Count && !queueStop && !cancelRequested)
+                    {
+                        if (job.Mode == "magi2")
+                        {
+                            // 独立命令行跑完就退出，没有常驻 serve 可以 /free；失败也顺手停一次。
+                            if (!lastJobOk) { try { serve.Stop(); } catch { } }
+                            else Log("队列：MAGI-2 是独立命令行，没有常驻显存可释放；下一条直接开跑");
+                        }
+                        else if (!lastJobOk)
+                        {
+                            // 失败后引擎可能留着半截状态；停掉 serve，下一条会重新拉起一个干净的
+                            Log("队列：这一条失败，停掉 tela serve，下一条重新拉起（避免失败状态带到下一条）");
+                            try { serve.Stop(); } catch { }
+                        }
+                        else if (queueFreeEach)
+                        {
+                            bool freed = false;
+                            try { freed = serve.Free(); } catch { }
+                            Log(freed ? "队列：已请求释放显存（/free），下一条会重新加载权重" : "队列：/free 没成功（serve 可能没在运行）");
+                            Thread.Sleep(200);
+                        }
+                    }
                 }
             }
             finally

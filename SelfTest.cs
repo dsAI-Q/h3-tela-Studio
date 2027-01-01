@@ -727,6 +727,308 @@ namespace TelaStudio
                 }
             }
 
+            // MAGI-2（独立 tela render 命令行）：参数拼装是纯函数，不需要显卡
+            MainForm.Magi2Paths mp = new MainForm.Magi2Paths();
+            mp.Checkpoint = @"C:\m\model.safetensors.index.json";
+            mp.TextEncoder = @"C:\m\text_encoder\model.safetensors.index.json";
+            mp.Tokenizer = @"C:\m\text_encoder";
+            mp.TurboVae = @"C:\m\turbo_vae\model.safetensors";
+            mp.WanVae = @"C:\m\Wan2.2_VAE.pth";
+            mp.EarVae = @"C:\m\ear_vae.pyt";
+            mp.AudioStats = @"C:\m\audio_latent_stats.safetensors";
+            mp.LorasDir = @"C:\m\loras";
+            MainForm.Magi2Req mr = new MainForm.Magi2Req();
+            mr.Prompt = "a cat"; mr.PromptFile = @"C:\t\p.txt"; mr.Output = @"C:\out\m.mp4";
+            mr.Width = 640; mr.Height = 352; mr.Frames = 13; mr.Fps = 12.5; mr.Steps = 16; mr.Seed = 7;
+            string ma = MainForm.BuildMagi2Args(mr, mp);
+            Check(ma.StartsWith("render "), "MAGI-2 用 tela render 命令行");
+            Check(ma.IndexOf("--checkpoint \"C:\\m\\model.safetensors.index.json\"") >= 0, "MAGI-2 checkpoint 传索引");
+            Check(ma.IndexOf("--text-encoder") >= 0 && ma.IndexOf("--tokenizer") >= 0 && ma.IndexOf("--turbo-vae") >= 0, "MAGI-2 必带的编码器/分词器/TurboVAE");
+            Check(ma.IndexOf("--size 640x352") >= 0 && ma.IndexOf("--frames 13") >= 0 && ma.IndexOf("--fps 12.5") >= 0, "MAGI-2 尺寸/帧数/帧率");
+            Check(ma.IndexOf("--prompt \"@C:\\t\\p.txt\"") >= 0, "MAGI-2 提示词走 @文件（避免命令行编码问题）");
+            Check(ma.IndexOf("--vram-budget") < 0 && ma.IndexOf("--ram-budget") < 0, "MAGI-2 预算 0=自动，不传预算参数");
+            Check(ma.IndexOf("--spark off") >= 0, "MAGI-2 默认 Spark 关");
+            Check(ma.IndexOf("--audio-vae") < 0, "MAGI-2 默认不传音频组件");
+            Check(ma.IndexOf("--first-frame") < 0 && ma.IndexOf("--ref \"") < 0 && ma.IndexOf("--r2v-image-1") < 0, "MAGI-2 T2V 不传首帧/参考图");
+            mr.Spark = true; mr.Audio = true; mr.VramGb = 12; mr.RamGb = 20;
+            string ma2 = MainForm.BuildMagi2Args(mr, mp);
+            Check(ma2.IndexOf("--spark on") >= 0 && ma2.IndexOf("--spark-mode grouped") >= 0 && ma2.IndexOf("--spark-topk 0.25") >= 0, "MAGI-2 Spark 带上分享版默认的路由参数");
+            Check(ma2.IndexOf("--audio-vae \"C:\\m\\ear_vae.pyt\"") >= 0 && ma2.IndexOf("--audio-latent-stats") >= 0, "MAGI-2 生成音频带 EAR 和 stats");
+            Check(ma2.IndexOf("--vram-budget 12gb") >= 0 && ma2.IndexOf("--ram-budget 20gb") >= 0, "MAGI-2 预算按 GB 传");
+            // MAGI-2 自动预算：移植工作台 resourcePlan（纯算术，不碰显卡）
+            Check(MainForm.Magi2AutoVramReserveMiB(12823, 16303) == 1024
+                && MainForm.Magi2AutoVramReserveMiB(1000, 4096) == 768
+                && MainForm.Magi2AutoVramReserveMiB(100000, 128000) == 2048,
+                "MAGI-2 自动显存预留：总显存/16 按 64 MiB 向上取整，限 768–2048 MiB");
+            MainForm.Magi2AutoBudget abAuto = MainForm.PlanMagi2AutoBudget(true, true, 12823, 16303, 32.6, 48.0, 32.6, false);
+            Check(abAuto.Error.Length == 0 && abAuto.VramGb == 11 && abAuto.VramReserveMiB == 1024 && abAuto.RamGb == 18,
+                "MAGI-2 自动预算：空闲 12823 MiB / 16303 MiB → 显存 11 GiB（预留 1024），内存 18 GiB");
+            MainForm.Magi2AutoBudget abLow = MainForm.PlanMagi2AutoBudget(true, false, 1500, 16303, 0, 0, 0, false);
+            Check(abLow.VramGb == 0 && abLow.Error.IndexOf("不足 1 GiB") >= 0, "MAGI-2 自动显存不足 1 GiB 要拒绝启动并说明");
+            MainForm.Magi2AutoBudget abManual = MainForm.PlanMagi2AutoBudget(false, false, 0, 0, 0, 0, 0, false);
+            Check(abManual.Error.Length == 0 && abManual.VramGb == 0 && abManual.RamGb == 0, "MAGI-2 手动预算不跑自动计算");
+            MainForm.Magi2AutoBudget abTier = MainForm.PlanMagi2AutoBudget(true, true, 128000, 131072, 110, 128, 110, false);
+            Check(abTier.RamGb == 80 && abTier.HostPinLimitGb == 48, "MAGI-2 自动内存高内存档（≥120 GiB）：80 GiB + 锁页 48 GiB");
+            MainForm.Magi2AutoBudget abTier2 = MainForm.PlanMagi2AutoBudget(false, true, 0, 0, 92, 128, 92, false);
+            Check(abTier2.RamGb == 72 && abTier2.HostPinLimitGb == 40, "MAGI-2 自动内存 92–99 GiB 可用档：72 GiB + 锁页 40 GiB");
+            MainForm.Magi2AutoBudget abPin = MainForm.PlanMagi2AutoBudget(false, true, 0, 0, 110, 128, 110, true);
+            Check(abPin.HostPinLimitGb == 0 && abPin.RamGb == 73, "MAGI-2 已有 TELA_HOST_PIN_LIMIT_MB 时不用高内存档");
+            Check(MainForm.Magi2PreviewStartStep(1) == 1 && MainForm.Magi2PreviewStartStep(6) == 2
+                && MainForm.Magi2PreviewStepList(2, 6) == "2、4、6" && MainForm.Magi2PreviewStepList(2, 5) == "2、4、5",
+                "MAGI-2 动态预览起始步 min(2,步数)，6 步在 2/4/6 更新，奇数步末步也更新");
+            MainForm.Magi2AutoBudget abPrev = MainForm.PlanMagi2AutoBudget(true, true, 13314, 16308, 32.6, 48.0, 32.6, false, true);
+            Check(abPrev.VramReserveMiB == 1536 && abPrev.VramGb == 11,
+                "MAGI-2 开动态预览自动显存多留 512 MiB：13314/16308 → 预留 1536、预算 11 GiB");
+            byte[] prvRaw = new byte[6];   // width=2 height=1 frames=1 → 6 B
+            for (int i = 0; i < prvRaw.Length; i++) prvRaw[i] = (byte)(i + 1);
+            string prvB64 = Convert.ToBase64String(prvRaw);
+            string prvHead = "[magi2.preview] step=2 width=2 height=1 frames=1 mode=turbo rgb=";
+            MainForm.Magi2PreviewReader pr = new MainForm.Magi2PreviewReader();
+            MainForm.Magi2PreviewPacket pp;
+            Check(!pr.Feed("normal log line", out pp) && pp == null, "MAGI-2 预览解析器放行普通日志");
+            Check(pr.Feed(prvHead + prvB64, out pp) && pp != null && pp.Step == 2 && pp.Width == 2
+                && pp.Height == 1 && pp.Frames == 1 && pp.Turbo && pp.Rgb.Length == 6 && pp.Rgb[5] == 6,
+                "MAGI-2 预览包头 + Base64 RGB 能完整解码（宽高帧数/步数/模式）");
+            MainForm.Magi2PreviewReader pr2 = new MainForm.Magi2PreviewReader();
+            bool f1 = pr2.Feed(prvHead + prvB64.Substring(0, 4), out pp);
+            Check(f1 && pp == null, "MAGI-2 预览包未收全时继续等，不提前显示");
+            bool f2 = pr2.Feed(prvB64.Substring(4), out pp);
+            Check(f2 && pp != null && pp.Rgb.Length == 6 && pp.Step == 2, "MAGI-2 预览包跨行 Base64 也能拼回");
+            Check(pr.Feed("[magi2.preview] step=2 width=500 height=1 frames=1 mode=turbo rgb=" + prvB64, out pp)
+                && pp == null, "MAGI-2 预览宽高超 448 直接丢弃（不喂预览框）");
+            using (PreviewPane pvt = new PreviewPane())
+            {
+                byte[] r12 = new byte[12];   // 2×1×2 帧：12 个 RGB 字节，1..12
+                for (int i = 0; i < r12.Length; i++) r12[i] = (byte)(i + 1);
+                pvt.SetRgbFrames(r12, 2, 1, 2, "self-test");
+                System.Drawing.Color c0 = pvt.FrameForTest.GetPixel(0, 0);
+                Check(pvt.HasFrame && c0.R == 1 && c0.G == 2 && c0.B == 3,
+                    "MAGI-2 预览原始 RGB 正确转成 Bitmap（R/G/B 顺序不倒）");
+                pvt.ClearFrame("清掉");
+                Check(!pvt.HasFrame, "MAGI-2 预览 ClearFrame 能清帧");
+            }
+            mr.Mode = "i2v"; mr.Image = @"C:\i.png";
+            string ma3 = MainForm.BuildMagi2Args(mr, mp);
+            Check(ma3.IndexOf("--ref \"C:\\i.png\"") >= 0 && ma3.IndexOf("--first-frame") < 0 && ma3.IndexOf("--video-vae") >= 0,
+                "MAGI-2 图生视频用 --ref + --video-vae（这个多量化版不认 --first-frame）");
+            MainForm.Magi2Paths mpw = new MainForm.Magi2Paths();
+            mpw.WanVae = mp.WanVae; mpw.WanTmap = @"C:\m\cache\wan.tmap";
+            string ma3b = MainForm.BuildMagi2Args(mr, mpw);
+            Check(ma3b.IndexOf("--video-vae \"C:\\m\\cache\\wan.tmap\"") >= 0,
+                "MAGI-2 --video-vae 有 wan.tmap 时传 tmap（不是 .pth）");
+            Check(MainForm.Magi2WanTmapPath(@"C:\m\bin\tela.exe") == @"C:\m\cache\wan.tmap",
+                "MAGI-2 wan.tmap 路径约定：tela.exe 上一级\\cache\\wan.tmap");
+            mr.Mode = "r2v";
+            string ma4 = MainForm.BuildMagi2Args(mr, mp);
+            Check(ma4.IndexOf("--r2v-image-1 \"C:\\i.png\"") >= 0 && ma4.IndexOf("--metadata none") >= 0, "MAGI-2 参考图用 --r2v-image-1 且不嵌本机路径");
+            mr.Mode = "t2v"; mr.Lora = @"C:\m\loras\x.safetensors";
+            string ma5 = MainForm.BuildMagi2Args(mr, mp);
+            Check(ma5.IndexOf("--lora \"C:\\m\\loras\\x.safetensors:1:branch\"") >= 0, "MAGI-2 LoRA 用分享版语法 :强度:branch");
+            Check(ma5.IndexOf("--metadata none") >= 0, "MAGI-2 带 LoRA 时不嵌入元数据");
+
+            // MAGI-2 分辨率/画幅：原表保留 + 更多画幅 + 16 倍数校验
+            int mw, mh;
+            MainForm.Magi2SizeFor(0, 0, out mw, out mh);
+            Check(mw == 640 && mh == 352, "MAGI-2 原表 360p 16:9 仍是 640×352");
+            MainForm.Magi2SizeFor(0, 3, out mw, out mh);              // 4:3
+            Check(MainForm.Magi2SizeValid(mw, mh) && Math.Abs((double)mw / mh - 4.0 / 3.0) < 0.03,
+                "MAGI-2 新增 4:3 画幅，宽高为 16 的倍数且比例对（" + mw + "×" + mh + "）");
+            MainForm.Magi2SizeFor(4, 0, out mw, out mh);              // 1080p 16:9
+            Check(mw == 1920 && mh == 1088, "MAGI-2 新增 1080p 16:9 → 1920×1088");
+            MainForm.Magi2SizeFor(4, 9, out mw, out mh);              // 1080p 21:9
+            Check(MainForm.Magi2SizeValid(mw, mh) && Math.Abs((double)mw / mh - 21.0 / 9.0) < 0.05,
+                "MAGI-2 新增 21:9 画幅（1080p）→ " + mw + "×" + mh);
+            Check(!MainForm.Magi2SizeValid(640, 350) && !MainForm.Magi2SizeValid(16, 32)
+                && !MainForm.Magi2SizeValid(4097, 4096) && MainForm.Magi2SizeValid(640, 352),
+                "MAGI-2 自定义宽高：16 的倍数、32–4096 才通过");
+            Check(MainForm.Magi2Snap16(1000) == 1008 && MainForm.Magi2Snap16(500) == 496
+                && MainForm.Magi2Snap16(10) == 32 && MainForm.Magi2Snap16(5000) == 4096
+                && MainForm.Magi2Snap16(640) == 640,
+                "MAGI-2 宽高自动对齐：最近的 16 倍数，并夹到 32–4096");
+            int mw2, mh2;
+            MainForm.Magi2AutoSize(640 * 352, 16.0 / 9.0, out mw2, out mh2);
+            Check(MainForm.Magi2SizeValid(mw2, mh2), "MAGI-2 自定义画幅算出来的宽高仍是 16 的倍数");
+            bool allSizesOk = true;
+            for (int t = 0; t < MainForm.Magi2ResNames.Length; t++)
+                for (int a = 0; a < MainForm.Magi2AspectNames.Length; a++)
+                {
+                    int tw, th;
+                    MainForm.Magi2SizeFor(t, a, out tw, out th);
+                    if (!MainForm.Magi2SizeValid(tw, th)) allSizesOk = false;
+                }
+            Check(allSizesOk, "MAGI-2 5 档分辨率 × 15 种画幅算出的宽高全部合法（16 的倍数、32–4096）");
+            Check(MainForm.Magi2MatchAspectIndex(576, 432) == 3 && MainForm.Magi2MatchAspectIndex(640, 352) == 0
+                && MainForm.Magi2MatchAspectIndex(800, 480) == -1,
+                "MAGI-2 自定义宽高能认回预设画幅（576×432→4:3，640×352→16:9，800×480≠预设）");
+
+            // MAGI-2 模型版本：扫 diffusion_models 下所有可用主模型（分片目录/单文件目录/顶层单文件），选哪套用哪套
+            string mroot = MakeTempDir("magi2models_");
+            if (mroot != null)
+            {
+                try
+                {
+                    string dm2 = Path.Combine(mroot, "diffusion_models");
+                    Directory.CreateDirectory(Path.Combine(dm2, "AAA-INT4"));
+                    File.WriteAllText(Path.Combine(dm2, "AAA-INT4", "model.safetensors.index.json"), "{}");
+                    Directory.CreateDirectory(Path.Combine(dm2, "ZZZ-QTIP"));
+                    File.WriteAllText(Path.Combine(dm2, "ZZZ-QTIP", "model.safetensors.index.json"), "{}");
+                    Directory.CreateDirectory(Path.Combine(dm2, "MID-single"));
+                    File.WriteAllBytes(Path.Combine(dm2, "MID-single", "only.safetensors"), new byte[1]);
+                    File.WriteAllBytes(Path.Combine(dm2, "top.safetensors"), new byte[1]);
+                    File.WriteAllBytes(Path.Combine(dm2, "audio_latent_stats.safetensors"), new byte[1]);
+                    List<MainForm.Magi2ModelPick> mpicks = MainForm.ListMagi2Models(mroot);
+                    bool hasA = false, hasZ = false, hasMid = false, hasTop = false, hasAudio = false;
+                    foreach (MainForm.Magi2ModelPick pk in mpicks)
+                    {
+                        if (pk.Key == "AAA-INT4") hasA = true;
+                        if (pk.Key == "ZZZ-QTIP") hasZ = true;
+                        if (pk.Key == "MID-single") hasMid = true;
+                        if (pk.Key == "top.safetensors") hasTop = true;
+                        if (pk.Key.IndexOf("audio_latent", StringComparison.OrdinalIgnoreCase) >= 0) hasAudio = true;
+                    }
+                    Check(mpicks.Count == 4 && hasA && hasZ && hasMid && hasTop && !hasAudio,
+                        "MAGI-2 模型版本扫描：找到 2 个分片目录 + 单文件目录 + 顶层单文件，排除 audio_latent 杂项");
+                    MainForm.Magi2Paths pm0 = MainForm.ResolveMagi2Paths(mroot);
+                    MainForm.Magi2Paths pmz = MainForm.ResolveMagi2Paths(mroot, "ZZZ-QTIP");
+                    MainForm.Magi2Paths pmm = MainForm.ResolveMagi2Paths(mroot, "MID-single");
+                    MainForm.Magi2Paths pmt = MainForm.ResolveMagi2Paths(mroot, "top.safetensors");
+                    Check(pm0.ModelKey == "AAA-INT4" && pm0.Checkpoint == Path.Combine(dm2, "AAA-INT4", "model.safetensors.index.json"),
+                        "MAGI-2 模型版本没选时默认用第一套（和旧行为一致）");
+                    Check(pmz.Checkpoint == Path.Combine(dm2, "ZZZ-QTIP", "model.safetensors.index.json")
+                        && pmm.Checkpoint == Path.Combine(dm2, "MID-single", "only.safetensors")
+                        && pmt.Checkpoint == Path.Combine(dm2, "top.safetensors"),
+                        "MAGI-2 模型版本选哪套就用哪套的 checkpoint（分片目录/单文件目录/顶层单文件）");
+                    MainForm.Magi2Paths pmx = MainForm.ResolveMagi2Paths(mroot, "不存在");
+                    Check(pmx.Checkpoint == pm0.Checkpoint,
+                        "MAGI-2 模型版本选择的名字找不到时回退第一套（不报错）");
+                }
+                finally { try { Directory.Delete(mroot, true); } catch { } }
+            }
+
+            // MAGI-2 文本编码器：分片索引只算一项（不分列分片），单 safetensors / gguf 各一项，可按选择传给 --text-encoder
+            string eroot = MakeTempDir("magi2enc_");
+            if (eroot != null)
+            {
+                try
+                {
+                    string te = Path.Combine(eroot, "text_encoder");
+                    Directory.CreateDirectory(te);
+                    File.WriteAllText(Path.Combine(te, "model.safetensors.index.json"),
+                        "{\"weight_map\":{\"a\":\"shard-1.safetensors\",\"b\":\"shard-2.safetensors\"}}");
+                    File.WriteAllBytes(Path.Combine(te, "shard-1.safetensors"), new byte[1]);
+                    File.WriteAllBytes(Path.Combine(te, "shard-2.safetensors"), new byte[1]);
+                    File.WriteAllBytes(Path.Combine(te, "alt.safetensors"), new byte[1]);
+                    File.WriteAllBytes(Path.Combine(te, "Qwen3.5-27B-Q4_K_M.gguf"), new byte[1]);
+                    File.WriteAllText(Path.Combine(te, "tokenizer.json"), "{}");
+                    List<MainForm.Magi2EncoderPick> eps = MainForm.ListMagi2TextEncoders(eroot);
+                    bool epIdx = false, epAlt = false, epGguf = false, epShard = false;
+                    foreach (MainForm.Magi2EncoderPick ep in eps)
+                    {
+                        if (ep.Key == "model.safetensors.index.json") epIdx = true;
+                        if (ep.Key == "alt.safetensors") epAlt = true;
+                        if (ep.Key == "Qwen3.5-27B-Q4_K_M.gguf") epGguf = true;
+                        if (ep.Key == "shard-1.safetensors" || ep.Key == "shard-2.safetensors") epShard = true;
+                    }
+                    Check(eps.Count == 3 && epIdx && epAlt && epGguf && !epShard,
+                        "MAGI-2 文本编码器扫描：分片索引算 1 项（分片不单列）+ 单 safetensors + gguf");
+                    MainForm.Magi2Paths pe0 = MainForm.ResolveMagi2Paths(eroot);
+                    MainForm.Magi2Paths peg = MainForm.ResolveMagi2Paths(eroot, "", "Qwen3.5-27B-Q4_K_M.gguf");
+                    MainForm.Magi2Paths pea = MainForm.ResolveMagi2Paths(eroot, "", "alt.safetensors");
+                    Check(pe0.TextEncoder == Path.Combine(te, "model.safetensors.index.json")
+                        && pe0.TextEncoderKey == "model.safetensors.index.json",
+                        "MAGI-2 文本编码器没选时默认仍用分片索引（旧行为不变）");
+                    Check(peg.TextEncoder == Path.Combine(te, "Qwen3.5-27B-Q4_K_M.gguf")
+                        && pea.TextEncoder == Path.Combine(te, "alt.safetensors"),
+                        "MAGI-2 文本编码器选 gguf/单 safetensors 时就用对应文件当 --text-encoder");
+                    MainForm.Magi2Req erq = new MainForm.Magi2Req();
+                    erq.PromptFile = @"C:\t\p.txt"; erq.Output = @"C:\o.mp4";
+                    string eargs = MainForm.BuildMagi2Args(erq, peg);
+                    Check(eargs.IndexOf("--text-encoder \"") >= 0 && eargs.IndexOf("Qwen3.5-27B-Q4_K_M.gguf\"") >= 0,
+                        "MAGI-2 --text-encoder 参数能带上选中的 gguf 路径");
+                }
+                finally { try { Directory.Delete(eroot, true); } catch { } }
+            }
+
+            // 队列/记录用的 MAGI-2 快照必须完整复制；快照也能还原成命令行请求
+            RenderJob mj = new RenderJob();
+            Check(mj.Magi2Preview, "MAGI-2 动态预览默认开");
+            mj.Mode = "magi2"; mj.Prompt = "snapshot"; mj.Width = 576; mj.Height = 432; mj.Frames = 63;
+            mj.Steps = 6; mj.Seed = 42; mj.Magi2Root = @"C:\m"; mj.Magi2Exe = @"C:\m\tela.exe";
+            mj.Magi2Model = "MAGI-2-QTIP 2-bit";
+            mj.Magi2TextEncoder = "Qwen3.5-27B-Q4_K_M.gguf";
+            mj.Magi2Mode = "i2v"; mj.Magi2Image = @"C:\i.png"; mj.Magi2Lora = @"C:\m\loras\x.safetensors";
+            mj.Magi2Images.Add(@"C:\i.png"); mj.Magi2Images.Add(@"C:\i2.png");
+            mj.Magi2Video = @"C:\v.mp4"; mj.Magi2AudioRef = @"C:\a.wav";
+            mj.Magi2Fps = 25; mj.Magi2Audio = true; mj.Magi2Spark = true;
+            mj.Magi2Preview = false;
+            mj.Magi2VramGb = 12; mj.Magi2RamGb = 20;
+            RenderJob mjc = MainForm.CloneJob(mj);
+            Check(mjc.Mode == "magi2" && mjc.Magi2Mode == "i2v" && mjc.Magi2Image == @"C:\i.png"
+                && mjc.Magi2Images != null && mjc.Magi2Images.Count == 2 && mjc.Magi2Images[1] == @"C:\i2.png"
+                && mjc.Magi2Video == @"C:\v.mp4" && mjc.Magi2AudioRef == @"C:\a.wav"
+                && mjc.Magi2Lora == @"C:\m\loras\x.safetensors" && mjc.Magi2Fps == 25
+                && mjc.Magi2Audio && mjc.Magi2Spark && mjc.Magi2VramGb == 12 && mjc.Magi2RamGb == 20
+                && !mjc.Magi2Preview
+                && mjc.Magi2Model == "MAGI-2-QTIP 2-bit"
+                && mjc.Magi2TextEncoder == "Qwen3.5-27B-Q4_K_M.gguf",
+                "MAGI-2 快照进队列/记录时完整复制（模式/图/LoRA/帧率/音频/Spark/预算/模型版本/文本编码器）");
+            MainForm.Magi2Req backReq = MainForm.Magi2ReqFromJob(mjc, @"C:\t\p.txt");
+            string backArgs = MainForm.BuildMagi2Args(backReq, mp);
+            Check(backArgs.IndexOf("--size 576x432") >= 0 && backArgs.IndexOf("--fps 25") >= 0
+                && backArgs.IndexOf("--ref \"C:\\i.png\"") >= 0
+                && backArgs.IndexOf("--spark on") >= 0 && backArgs.IndexOf("--audio-vae") >= 0,
+                "MAGI-2 快照能还原成同一套 tela render 命令（队列/重跑可执行）");
+            backReq.Mode = "r2v";
+            backReq.AudioRef = @"C:\a.safetensors";
+            string r2args = MainForm.BuildMagi2Args(backReq, mp);
+            Check(r2args.IndexOf("--r2v-image-1 \"C:\\i.png\"") >= 0
+                && r2args.IndexOf("--r2v-image-2 \"C:\\i2.png\"") >= 0
+                && r2args.IndexOf("--r2v-image-3") < 0
+                && r2args.IndexOf("--first-frame") < 0 && r2args.IndexOf("--ref \"") < 0
+                && r2args.IndexOf("--r2v-video \"C:\\v.mp4\"") >= 0
+                && r2args.IndexOf("--r2v-audio \"C:\\a.safetensors\"") >= 0
+                && r2args.IndexOf("--metadata none") >= 0,
+                "MAGI-2 R2V 多参考图按 1..4 编号 + --r2v-video / --r2v-audio 都能拼上");
+            MainForm.Magi2Req vo = new MainForm.Magi2Req();
+            vo.Mode = "r2v"; vo.Video = @"C:\v.mp4"; vo.PromptFile = @"C:\t\p.txt"; vo.Output = @"C:\o.mp4";
+            vo.Width = 576; vo.Height = 432; vo.Frames = 63;
+            string voargs = MainForm.BuildMagi2Args(vo, mp);
+            Check(voargs.IndexOf("--r2v-video \"C:\\v.mp4\"") >= 0 && voargs.IndexOf("--video-vae") >= 0
+                && voargs.IndexOf("--r2v-image-1") < 0,
+                "MAGI-2 R2V 可以只拿 1 段参考视频（没有参考图也行）");
+            Check(MainForm.IsGenerationMode("magi2"), "MAGI-2 算生成页（队列能记住 lastGenMode）");
+
+            string hexFile = Path.Combine(TempBase(), "tela_magi2_history_" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                List<HistoryEntry> mhl = new List<HistoryEntry>();
+                HistoryEntry mhe = new HistoryEntry();
+                mhe.Id = "magi2-h1"; mhe.CreatedAt = "2026-12-31 22:00:00"; mhe.Mode = "magi2";
+                mhe.Prompt = "记录读回"; mhe.Status = "done"; mhe.Seconds = 12.5; mhe.Job = mjc;
+                mhl.Add(mhe);
+                string herr;
+                bool hsaved = HistoryStore.Save(hexFile, mhl, out herr);
+                List<HistoryEntry> hback = HistoryStore.Load(hexFile, out herr);
+                Check(hsaved && hback.Count == 1 && hback[0].Mode == "magi2" && hback[0].Job != null
+                    && hback[0].Job.Magi2Mode == "i2v" && hback[0].Job.Magi2Image == @"C:\i.png"
+                    && hback[0].Job.Magi2Images != null && hback[0].Job.Magi2Images.Count == 2
+                    && hback[0].Job.Magi2Video == @"C:\v.mp4" && hback[0].Job.Magi2AudioRef == @"C:\a.wav"
+                    && hback[0].Job.Magi2Fps == 25 && hback[0].Job.Magi2Audio && hback[0].Job.Magi2Spark
+                    && !hback[0].Job.Magi2Preview
+                    && hback[0].Job.Width == 576 && hback[0].Job.Height == 432
+                    && hback[0].Job.Magi2Model == "MAGI-2-QTIP 2-bit"
+                    && hback[0].Job.Magi2TextEncoder == "Qwen3.5-27B-Q4_K_M.gguf",
+                    "MAGI-2 生成记录能完整保存/读回（模式/图/宽高/帧率/音频/Spark/模型版本/文本编码器）");
+            }
+            finally { try { File.Delete(hexFile); } catch { } }
+
+            // 放大参数（整段 / 分块共用）+ 长视频分块门限
+            string ua = MainForm.BuildUpscaleArgs(@"C:\in.mp4", @"C:\out.mp4", "relayvsr-x2:interval=15", @"C:\m", "8192mb");
+            Check(ua.IndexOf("render -i \"C:\\in.mp4\" --upscaler \"relayvsr-x2:interval=15\"") >= 0, "放大参数：-i 输入 + --upscaler 规格");
+            Check(ua.IndexOf("--vram-budget 8192mb") >= 0 && ua.IndexOf("--models \"C:\\m\"") >= 0, "放大参数带模型目录和显存预算");
+            Check(MainForm.BuildUpscaleArgs("i", "o", "s", "m", "auto").IndexOf("--vram-budget") < 0, "显存 auto 时不传 --vram-budget");
+            Check(MainForm.UpscaleIsVideo("a.mp4") && MainForm.UpscaleIsVideo("B.MOV") && !MainForm.UpscaleIsVideo("a.png"), "放大分块只对视频生效");
+
             Console.WriteLine("--------------------------------");
             Console.WriteLine("通过 " + pass + " 项，失败 " + fail + " 项");
             if (fail > 0)

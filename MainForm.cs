@@ -1055,10 +1055,10 @@ namespace TelaStudio
 
         // ---- 分镜数据操作 ----
 
-        static bool IsGenerationMode(string m)
+        internal static bool IsGenerationMode(string m)
         {
             return m == "ref2va" || m == "fl2va" || m == "image" || m == "viggle"
-                || m == "inpaint" || m == "board";
+                || m == "inpaint" || m == "board" || m == "magi2";
         }
 
         string CurrentMode()
@@ -1067,6 +1067,7 @@ namespace TelaStudio
             TabPage t = tabs.SelectedTab;
             if (t == tabFL) return "fl2va";
             if (t == tabImg) return "image";
+            if (t == tabMagi) return "magi2";
             if (t == tabViggle) return "viggle";
             if (t == tabInpaint) return "inpaint";
             if (t == tabBoard) return "board";
@@ -1090,6 +1091,7 @@ namespace TelaStudio
                 case "ref2va": tp = tabRef; break;
                 case "fl2va": tp = tabFL; break;
                 case "image": tp = tabImg; break;
+                case "magi2": tp = tabMagi; break;
                 case "viggle": tp = tabViggle; break;
                 case "inpaint": tp = tabInpaint; break;
                 case "board": tp = tabBoard; break;
@@ -2121,6 +2123,7 @@ namespace TelaStudio
                 cancelRequested = true;
                 Log("已中断：正在关闭 tela serve（当前请求会被打断）");
                 try { if (upscaleProc != null) upscaleProc.Kill(); } catch { }
+                try { if (magiProc != null) magiProc.Kill(); } catch { }
                 try { serve.Stop(); } catch { }
             };
             f.Controls.Add(btnCancel);
@@ -2320,9 +2323,10 @@ namespace TelaStudio
                 else LeaveInpaintPreset();
             }
 
-            SyncCheckpointToMode();
+            if (m != "magi2") SyncCheckpointToMode();   // MAGI-2 用自己的 tela.exe，不碰 H3 的权重选择
             HighlightNav();
             RefreshAdvancedInfo();
+            if (layoutReady) ApplyLayout();   // MAGI-2 页隐藏 H3 参数区，切走时恢复
             if (m == "history") RefreshHistoryList();
             else if (m == "assets") LoadAssetsAsync();
         }
@@ -2433,6 +2437,7 @@ namespace TelaStudio
                 case "viggle": return txtPromptVig;
                 case "inpaint": return txtPromptInp;
                 case "ref2va": return txtPromptRef;
+                case "magi2": return txtMagiPrompt;
                 default: return null;
             }
         }
@@ -2682,6 +2687,7 @@ namespace TelaStudio
             // 「放大」页自己跑引擎，「控制/高级」是参数页：都要先说清楚，别拿空提示词去跑
             string m0 = CurrentMode();
             if (m0 == "upscale") { StartUpscale(); return; }
+            if (m0 == "magi2") { StartMagi2(); return; }
             if (m0 == "control")
             {
                 MessageBox.Show(this, "这一页只放 ControlNet 参数。\r\n\r\n选好模型和控制图后，去左侧「多模态参考 / 首尾帧 / AI 生图」填提示词，再点「开始生成」，参数会自动带上。", "提示");
@@ -4122,6 +4128,7 @@ namespace TelaStudio
                     return;
                 }
                 btnStart.Enabled = true;
+                if (btnMagiStart != null) btnMagiStart.Enabled = true;
                 btnCancel.Enabled = false;
                 RefreshAdvancedInfo();   // 放大按钮按引擎能力重新置灰/启用，别一律打开
                 bar.MarqueeAnimationSpeed = 0;

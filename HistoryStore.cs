@@ -80,6 +80,20 @@ namespace TelaStudio
             if (j.Spectral == null) j.Spectral = "";
             if (j.VideoCodec == null) j.VideoCodec = "";
             if (j.RunId == null) j.RunId = "";
+            if (j.Magi2Root == null) j.Magi2Root = "";
+            if (j.Magi2Exe == null) j.Magi2Exe = "";
+            if (j.Magi2Model == null) j.Magi2Model = "";
+            if (j.Magi2TextEncoder == null) j.Magi2TextEncoder = "";
+            if (j.Magi2Mode == null || j.Magi2Mode.Length == 0) j.Magi2Mode = "t2v";
+            if (j.Magi2Image == null) j.Magi2Image = "";
+            if (j.Magi2Images == null) j.Magi2Images = new List<string>();
+            if (j.Magi2Images.Count == 0 && !string.IsNullOrEmpty(j.Magi2Image))
+                j.Magi2Images.Add(j.Magi2Image);
+            if (j.Magi2Video == null) j.Magi2Video = "";
+            if (j.Magi2AudioRef == null) j.Magi2AudioRef = "";
+            if (j.Magi2Lora == null) j.Magi2Lora = "";
+            if (j.Magi2LoraStrength <= 0) j.Magi2LoraStrength = 1.0;
+            if (j.Magi2Fps <= 0) j.Magi2Fps = 12.5;
             for (int i = 0; i < j.Loras.Count; i++)
             {
                 if (j.Loras[i] == null) j.Loras[i] = new LoraPick();

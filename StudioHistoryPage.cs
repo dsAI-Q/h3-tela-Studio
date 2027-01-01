@@ -158,7 +158,7 @@ namespace TelaStudio
             cboHistoryMode = new ComboBox();
             cboHistoryMode.SetBounds(238, 279, 110, 24);
             cboHistoryMode.DropDownStyle = ComboBoxStyle.DropDownList;
-            cboHistoryMode.Items.AddRange(new object[] { "全部模式", "视频生成", "生图", "分镜", "视频改写" });
+            cboHistoryMode.Items.AddRange(new object[] { "全部模式", "视频生成", "生图", "分镜", "视频改写", "MAGI-2" });
             cboHistoryMode.SelectedIndex = 0;
             cboHistoryMode.SelectedIndexChanged += delegate { RefreshHistoryList(); };
             tabHistory.Controls.Add(cboHistoryMode);
@@ -222,6 +222,7 @@ namespace TelaStudio
                 case "viggle": return "视频改写";
                 case "inpaint": return "局部重绘";
                 case "board": return "分镜";
+                case "magi2": return "MAGI-2";
                 default: return mode ?? "";
             }
         }
@@ -258,6 +259,7 @@ namespace TelaStudio
                     if (modeSel == 2 && !(h.Mode == "image" || h.Mode == "inpaint")) continue;
                     if (modeSel == 3 && h.Mode != "board") continue;
                     if (modeSel == 4 && h.Mode != "viggle") continue;
+                    if (modeSel == 5 && h.Mode != "magi2") continue;
                     if (q.Length > 0)
                     {
                         string hay = (h.Prompt ?? "") + "\n" + (h.Output ?? "") + "\n" + HistoryModeLabel(h.Mode);
@@ -314,6 +316,15 @@ namespace TelaStudio
             {
                 sb.Append("尺寸：").Append(j.Width).Append("×").Append(j.Height)
                   .Append("　").Append(j.Frames).Append(" 帧　").Append(j.Steps).Append(" 步　种子 ").Append(j.Seed);
+                sb.AppendLine();
+            }
+            if (j != null && j.Mode == "magi2")
+            {
+                string mm = j.Magi2Mode == "i2v" ? "I2V 首帧" : (j.Magi2Mode == "r2v" ? "R2V 参考" : "T2V 文生");
+                sb.Append("MAGI-2：").Append(mm).Append("　").Append(j.Magi2Fps.ToString("0.#")).Append(" fps");
+                if (j.Magi2Audio) sb.Append("　音频");
+                if (j.Magi2Spark) sb.Append("　Spark");
+                if (!string.IsNullOrEmpty(j.Magi2Lora)) sb.Append("　LoRA ").Append(Path.GetFileName(j.Magi2Lora));
                 sb.AppendLine();
             }
             sb.Append("成片：").Append(string.IsNullOrEmpty(h.Output) ? "（没有成片）" : Path.GetFileName(h.Output));
@@ -560,6 +571,7 @@ namespace TelaStudio
         {
             if (h == null || h.Job == null) return;
             RenderJob j = h.Job;
+            if (j.Mode == "magi2") { ReuseMagi2History(j); return; }
             string mode = j.Mode;
             bool shown = SelectTab(mode);
             if (!shown)
@@ -781,6 +793,16 @@ namespace TelaStudio
             RenderJob job = CloneJob(h.Job);
             job.RunId = Guid.NewGuid().ToString("N");
             job.Seed = job.Seed >= 0 ? job.Seed + 1 : -1;
+            if (job.Mode == "magi2")
+            {
+                // MAGI-2 走自己的 tela.exe，不碰 H3 那套模型目录/权重预检
+                if (string.IsNullOrEmpty(job.Magi2Exe)) job.Magi2Exe = (txtMagiExe.Text ?? "").Trim();
+                if (string.IsNullOrEmpty(job.Magi2Root)) job.Magi2Root = (txtMagiRoot.Text ?? "").Trim();
+                job.OutputPath = Core.UniquePath(Path.Combine(AppInfo.AppDir, "output",
+                    "magi2_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".mp4"));
+                StartMagi2Job(job);
+                return;
+            }
             string exe = txtTela.Text.Trim();
             if (!File.Exists(exe)) { MessageBox.Show(this, "找不到 tela.exe，请先选程序", "提示"); return; }
             string md = txtModels.Text.Trim();

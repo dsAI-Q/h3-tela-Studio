@@ -184,6 +184,18 @@ namespace TelaStudio
                 Console.WriteLine(form.DiagQueueAdd(diagQueue, "队列自检：一只橘猫在窗台晒太阳"));
                 return;
             }
+            // 开发用：走真实的画幅下拉/宽高 Value 改动，打印 MAGI-2 尺寸联动结果
+            if (Arg(args, "--diag-magi2-ui", "") == "1")
+            {
+                Console.WriteLine(form.DiagMagi2UiSizes());
+                return;
+            }
+            string diagMagi2Audio = Arg(args, "--diag-magi2-audio", "");
+            if (diagMagi2Audio.Length > 0)
+            {
+                Console.WriteLine(form.DiagMagi2AudioEncode(diagMagi2Audio));
+                return;
+            }
             // 开发用：把一个文件导入素材库（不建窗口，方便脚本核对）
             string importAsset = Arg(args, "--import-asset", "");
             if (importAsset.Length > 0)
@@ -306,6 +318,63 @@ namespace TelaStudio
                     System.Windows.Forms.Application.DoEvents();
                     System.Threading.Thread.Sleep(900);
                     System.Windows.Forms.Application.DoEvents();
+                    // 开发用：按真实流程验证——默认页启动后再切到目标页（不能用 --tab 直接当初始页）
+                    string lateTab = Arg(args, "--late-tab", "");
+                    if (lateTab.Length > 0)
+                    {
+                        form.ShowTab(lateTab);
+                        System.Windows.Forms.Application.DoEvents();
+                        System.Threading.Thread.Sleep(500);
+                        System.Windows.Forms.Application.DoEvents();
+                    }
+                    // 开发用：给 MAGI-2 页选分辨率档/画幅，验证预设联动和截图
+                    string mTier = Arg(args, "--magi2-tier", "");
+                    string mAspect = Arg(args, "--magi2-aspect", "");
+                    if (mTier.Length > 0 || mAspect.Length > 0)
+                    {
+                        int mt = 0, ma = 0;
+                        if (mTier.Length > 0) int.TryParse(mTier, out mt);
+                        if (mAspect.Length > 0) int.TryParse(mAspect, out ma);
+                        form.SetMagi2PresetForTest(mt, ma);
+                        System.Windows.Forms.Application.DoEvents();
+                    }
+                    string msz = Arg(args, "--magi2-size", "");
+                    if (msz.Length > 0)
+                    {
+                        string[] mab = msz.ToLower().Split('x');
+                        int mmw, mmh;
+                        if (mab.Length == 2 && int.TryParse(mab[0], out mmw) && int.TryParse(mab[1], out mmh))
+                        {
+                            form.SetMagi2CustomSizeForTest(mmw, mmh);
+                            System.Windows.Forms.Application.DoEvents();
+                        }
+                    }
+                    string mmodel = Arg(args, "--magi2-model", "");
+                    if (mmodel.Length > 0) { form.SetMagi2ModelForTest(mmodel); System.Windows.Forms.Application.DoEvents(); }
+                    string mte = Arg(args, "--magi2-text-encoder", "");
+                    if (mte.Length > 0) { form.SetMagi2TextEncoderForTest(mte); System.Windows.Forms.Application.DoEvents(); }
+                    string mimgs = Arg(args, "--magi2-images", "");
+                    if (mimgs.Length > 0) form.SetMagi2ImagesForTest(mimgs.Split('|'));
+                    string mvid = Arg(args, "--magi2-video", "");
+                    if (mvid.Length > 0) form.SetMagi2VideoPath(mvid);
+                    string maud = Arg(args, "--magi2-audio-ref", "");
+                    if (maud.Length > 0) form.SetMagi2AudioRefPath(maud);
+                    // 开发用：截图确认「自定义…」弹窗排版（--shot-magi2-dialog 文件.png [--shot-magi2-dialog-aspect 1]）
+                    string mds = Arg(args, "--shot-magi2-dialog", "");
+                    if (mds.Length > 0)
+                    {
+                        bool asAspect = Arg(args, "--shot-magi2-dialog-aspect", "0") == "1";
+                        using (Magi2SizeDialog dlg = new Magi2SizeDialog((int)form.GetMagi2WForTest(), (int)form.GetMagi2HForTest(), asAspect))
+                        {
+                            dlg.Show();
+                            System.Windows.Forms.Application.DoEvents();
+                            System.Threading.Thread.Sleep(500);
+                            System.Windows.Forms.Application.DoEvents();
+                            SaveShot(dlg, mds);
+                            dlg.Close();
+                        }
+                        System.Windows.Forms.Application.DoEvents();
+                    }
                     // --focus-prompt 1 [--prompt 文本]：把焦点放进提示词框（验证聚焦描边不遮字）
                     if (Arg(args, "--focus-prompt", "") == "1")
                     {
@@ -333,6 +402,15 @@ namespace TelaStudio
                         Console.WriteLine(form.DiagSeedHistory(hdemo));
                         System.Windows.Forms.Application.DoEvents();
                         System.Threading.Thread.Sleep(700);
+                        System.Windows.Forms.Application.DoEvents();
+                    }
+                    // 开发用：模拟一次 MAGI-2 成功任务写生成记录（可接 --history-reuse 1 验证套回 MAGI-2 页）
+                    string mhdemo = Arg(args, "--magi2-history-demo", "");
+                    if (mhdemo.Length > 0)
+                    {
+                        Console.WriteLine(form.DiagSeedMagi2History(mhdemo));
+                        System.Windows.Forms.Application.DoEvents();
+                        System.Threading.Thread.Sleep(500);
                         System.Windows.Forms.Application.DoEvents();
                     }
                     // 开发用：验证「复用参数」会把记录里的参数填回生成页

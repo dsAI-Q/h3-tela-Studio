@@ -764,6 +764,12 @@ namespace TelaStudio
             object mo;
             if (meta.TryGetValue("mode", out mo) && mo != null) mode = mo.ToString();
             if (mode.Length == 0 || !IsGenerationMode(mode)) mode = it.Kind == "video" ? "ref2va" : "image";
+            if (mode == "magi2")
+            {
+                MessageBox.Show(this, "这条 MAGI-2 成片没有生成记录，内嵌参数也不足以还原 MAGI-2 页。\r\n\r\n"
+                    + "请到「生成记录」页找对应记录点「复用参数」或「再来一次」；新的 MAGI-2 任务会自动留记录。", "无法再次生成");
+                return;
+            }
             if (!SelectTab(mode)) mode = "image";
             SelectTab(mode);
             SyncMode();

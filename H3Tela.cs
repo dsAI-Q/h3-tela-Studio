@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.8.1";
+        public const string Version = "0.9.0";
         public const string Title = "大圣Ai · tela-Studio";
         // 默认连本机 tela serve 的 8765；可用环境变量 TELA_STUDIO_ENGINE_PORT 临时换口
         // （测试/同机已有 8765 服务时用，正常启动仍走 8765）。
@@ -269,6 +269,24 @@ namespace TelaStudio
         public string VideoCodec = "";         // "" | libx264 | h264_nvenc | auto（serve 级默认）
         public bool NativeShots;               // 分镜走命令行原生多镜（tela render --shots）
         public string RunId = "";              // 本次运行唯一 id（生成记录去重用；不参与引擎请求）
+
+        // ---- MAGI-2（独立 tela render 命令行）：参数快照进队列 / 生成记录 ----
+        public string Magi2Root = "";
+        public string Magi2Exe = "";
+        public string Magi2Model = "";          // 选中的主模型：diffusion_models 下的目录名或单文件名（空=第一套）
+        public string Magi2TextEncoder = "";    // 选中的文本编码器：text_encoder 下的 index/文件名（空=第一套）
+        public string Magi2Mode = "t2v";        // t2v | i2v | r2v
+        public string Magi2Image = "";
+        public List<string> Magi2Images = new List<string>();   // R2V 参考图 1..4（首帧模式用第 1 张）
+        public string Magi2Video = "";          // R2V 参考视频（1 段，--r2v-video）
+        public string Magi2AudioRef = "";       // R2V 参考音频原文件（1 段；运行时编码成 --r2v-audio）
+        public string Magi2Lora = "";
+        public double Magi2LoraStrength = 1.0;
+        public double Magi2Fps = 12.5;
+        public bool Magi2Audio;
+        public bool Magi2Spark;
+        public bool Magi2Preview = true;        // 采样过程动态预览（默认开）
+        public double Magi2VramGb, Magi2RamGb;
     }
 
     /// <summary>分镜里的一个镜头。</summary>
@@ -1206,6 +1224,23 @@ namespace TelaStudio
                 m.dwLength = (uint)System.Runtime.InteropServices.Marshal.SizeOf(m);
                 if (!Native.GlobalMemoryStatusEx(ref m)) return -1;
                 return (long)(m.ullTotalPhys / (1024 * 1024));
+            }
+            catch { return -1; }
+        }
+
+        /// <summary>
+        /// 可用提交额度余量：min(可用物理内存, 可用页面文件)。MAGI-2 工作台的高内存
+        /// 「自动」档（总内存 ≥120 GiB）用它判断能否把内存预算/锁页上限放宽。
+        /// </summary>
+        public static long AvailCommitHeadroomMB()
+        {
+            try
+            {
+                Native.MEMORYSTATUSEX m = new Native.MEMORYSTATUSEX();
+                m.dwLength = (uint)System.Runtime.InteropServices.Marshal.SizeOf(m);
+                if (!Native.GlobalMemoryStatusEx(ref m)) return -1;
+                ulong v = m.ullAvailPhys < m.ullAvailPageFile ? m.ullAvailPhys : m.ullAvailPageFile;
+                return (long)(v / (1024 * 1024));
             }
             catch { return -1; }
         }

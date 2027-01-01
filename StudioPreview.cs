@@ -5,7 +5,9 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace TelaStudio
@@ -13,7 +15,9 @@ namespace TelaStudio
     /// <summary>内嵌预览框：深色卡片 + 画面 + 底部状态行。不创建子控件，避免白底/重绘冲突。</summary>
     public class PreviewPane : SmokeSurface
     {
-        Bitmap frame;
+        Bitmap[] frames;
+        int frameIndex;
+        readonly Timer animTimer = new Timer();
         string status = "画面预览：等待生成开始…";
         readonly Font titleFont = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold);
         readonly Font infoFont = new Font("Microsoft YaHei UI", 8f, FontStyle.Regular);
@@ -24,6 +28,24 @@ namespace TelaStudio
             BackColor = Color.FromArgb(12, 18, 24);
             DoubleBuffered = true;
             SetStyle(ControlStyles.ResizeRedraw, true);
+            animTimer.Interval = 200;             // 工作台同款：5fps 循环
+            animTimer.Tick += delegate
+            {
+                if (frames == null || frames.Length < 2) return;
+                frameIndex++;
+                if (frameIndex >= frames.Length) frameIndex = 0;
+                Invalidate();
+            };
+        }
+
+        void ReplaceFrames(Bitmap[] next)
+        {
+            animTimer.Stop();
+            if (frames != null)
+                for (int i = 0; i < frames.Length; i++) { try { frames[i].Dispose(); } catch { } }
+            frames = next;
+            frameIndex = 0;
+            if (frames != null && frames.Length > 1) animTimer.Start();
         }
 
         /// <summary>换一帧 PNG。bytes 为空/无效时只更新状态文字，保留上一帧。</summary>
@@ -38,10 +60,7 @@ namespace TelaStudio
                     using (MemoryStream ms = new MemoryStream(bytes))
                     using (Image tmp = Image.FromStream(ms))
                     {
-                        Bitmap next = new Bitmap(tmp);
-                        Bitmap old = frame;
-                        frame = next;
-                        if (old != null) old.Dispose();
+                        ReplaceFrames(new Bitmap[] { new Bitmap(tmp) });
                     }
                 }
                 if (!string.IsNullOrEmpty(info)) status = info;
@@ -51,6 +70,55 @@ namespace TelaStudio
             {
                 // 半张预览 PNG 很常见：忽略
             }
+        }
+
+        /// <summary>
+        /// MAGI-2 动态预览：原始 RGB 帧（每帧 width×height×3，逐帧连续）。最多 7 帧，按 5fps 循环。
+        /// </summary>
+        public void SetRgbFrames(byte[] rgb, int width, int height, int count, string info)
+        {
+            if (IsDisposed || rgb == null || width < 1 || height < 1 || count < 1) return;
+            if (width > 448 || height > 448 || count > 12) return;
+            if ((long)rgb.Length != (long)width * height * 3L * count) return;
+            Bitmap[] next = new Bitmap[count];
+            try
+            {
+                int one = width * height * 3;
+                for (int f = 0; f < count; f++)
+                {
+                    Bitmap b = new Bitmap(width, height, PixelFormat.Format24bppRgb);
+                    next[f] = b;
+                    BitmapData d = b.LockBits(new Rectangle(0, 0, width, height),
+                        ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
+                    try
+                    {
+                        byte[] row = new byte[d.Stride];
+                        int srcFrame = f * one;
+                        for (int y = 0; y < height; y++)
+                        {
+                            int s = srcFrame + y * width * 3;
+                            for (int x = 0; x < width; x++)
+                            {
+                                row[x * 3] = rgb[s + x * 3 + 2];
+                                row[x * 3 + 1] = rgb[s + x * 3 + 1];
+                                row[x * 3 + 2] = rgb[s + x * 3];
+                            }
+                            for (int k = width * 3; k < d.Stride; k++) row[k] = 0;
+                            Marshal.Copy(row, 0, IntPtr.Add(d.Scan0, y * d.Stride), d.Stride);
+                        }
+                    }
+                    finally { b.UnlockBits(d); }
+                }
+            }
+            catch
+            {
+                for (int i = 0; i < next.Length; i++)
+                    if (next[i] != null) { try { next[i].Dispose(); } catch { } }
+                return;
+            }
+            ReplaceFrames(next);
+            if (!string.IsNullOrEmpty(info)) status = info;
+            Invalidate();
         }
 
         public void SetImageFile(string path, string info)
@@ -76,14 +144,18 @@ namespace TelaStudio
         public void ClearFrame(string info)
         {
             if (IsDisposed) return;
-            try { if (frame != null) { frame.Dispose(); frame = null; } }
-            catch { frame = null; }
+            try { ReplaceFrames(null); }
+            catch { frames = null; }
             if (!string.IsNullOrEmpty(info)) status = info;
             Invalidate();
         }
 
         public string Status { get { return status; } }
-        public bool HasFrame { get { return frame != null; } }
+        public bool HasFrame { get { return frames != null && frames.Length > 0; } }
+        internal Bitmap FrameForTest
+        {
+            get { return frames != null && frames.Length > 0 ? frames[Math.Min(frameIndex, frames.Length - 1)] : null; }
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -109,20 +181,22 @@ namespace TelaStudio
             using (Pen line = new Pen(Color.FromArgb(48, 78, 78)))
             {
                 g.FillRectangle(bg, imgRect);
-                if (frame != null)
+                Bitmap cur = frames != null && frames.Length > 0
+                    ? frames[Math.Min(frameIndex, frames.Length - 1)] : null;
+                if (cur != null)
                 {
-                    float sx = imgRect.Width / (float)frame.Width;
-                    float sy = imgRect.Height / (float)frame.Height;
+                    float sx = imgRect.Width / (float)cur.Width;
+                    float sy = imgRect.Height / (float)cur.Height;
                     float s = Math.Min(sx, sy);
-                    int dw = Math.Max(1, (int)Math.Round(frame.Width * s));
-                    int dh = Math.Max(1, (int)Math.Round(frame.Height * s));
+                    int dw = Math.Max(1, (int)Math.Round(cur.Width * s));
+                    int dh = Math.Max(1, (int)Math.Round(cur.Height * s));
                     int x = imgRect.X + (imgRect.Width - dw) / 2;
                     int y = imgRect.Y + (imgRect.Height - dh) / 2;
                     InterpolationMode oldInterp = g.InterpolationMode;
                     PixelOffsetMode oldPixel = g.PixelOffsetMode;
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                     g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                    try { g.DrawImage(frame, new Rectangle(x, y, dw, dh)); }
+                    try { g.DrawImage(cur, new Rectangle(x, y, dw, dh)); }
                     finally { g.InterpolationMode = oldInterp; g.PixelOffsetMode = oldPixel; }
                 }
                 else
@@ -140,7 +214,8 @@ namespace TelaStudio
         {
             if (disposing)
             {
-                try { if (frame != null) { frame.Dispose(); frame = null; } } catch { }
+                try { ReplaceFrames(null); } catch { }
+                try { animTimer.Dispose(); } catch { }
                 try { titleFont.Dispose(); } catch { }
                 try { infoFont.Dispose(); } catch { }
             }

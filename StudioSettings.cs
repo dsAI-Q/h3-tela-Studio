@@ -59,6 +59,14 @@ namespace TelaStudio
                 if (tel.Length > 0 && File.Exists(tel)) txtTela.Text = tel;
                 string md = SetStr(savedSettings, "models_dir", "");
                 if (md.Length > 0 && Directory.Exists(md)) txtModels.Text = md;
+                string mgr = SetStr(savedSettings, "magi2_root", "");
+                if (txtMagiRoot != null && mgr.Length > 0 && Directory.Exists(mgr)) txtMagiRoot.Text = mgr;
+                string mge = SetStr(savedSettings, "magi2_exe", "");
+                if (txtMagiExe != null && mge.Length > 0 && File.Exists(mge)) txtMagiExe.Text = mge;
+                string mgm = SetStr(savedSettings, "magi2_model", "");
+                if (cboMagiModel != null) RefreshMagi2Models(mgm);
+                string mgte = SetStr(savedSettings, "magi2_text_encoder", "");
+                if (cboMagiTe != null) RefreshMagi2TextEncoders(mgte);
                 if (chkPreview != null && savedSettings.ContainsKey("preview"))
                     chkPreview.Checked = SetBool(savedSettings, "preview", true);
                 if (txtMcpPort != null && savedSettings.ContainsKey("mcp_port"))
@@ -182,6 +190,9 @@ namespace TelaStudio
             if (numRefModStrength != null) numRefModStrength.ValueChanged += delegate { SaveSettings(); };
             if (cboControlModel != null) cboControlModel.SelectionChangeCommitted += delegate { SaveSettings(); };
             if (cboUpscaler != null) cboUpscaler.SelectionChangeCommitted += delegate { SaveSettings(); };
+            if (cboMagiModel != null) cboMagiModel.SelectionChangeCommitted += delegate { SaveSettings(); };
+            if (cboMagiTe != null) cboMagiTe.SelectionChangeCommitted += delegate { SaveSettings(); };
+            if (txtMagiRoot != null) txtMagiRoot.LostFocus += delegate { SaveSettings(); };
             if (chkPreview != null) chkPreview.CheckedChanged += delegate { SaveSettings(); };
             if (txtTela != null) txtTela.LostFocus += delegate { SaveSettings(); };
             if (txtModels != null) txtModels.LostFocus += delegate { SaveSettings(); };
@@ -194,6 +205,7 @@ namespace TelaStudio
         void RememberCurrentCheckpoint()
         {
             if (cboCkpt == null || cboCkpt.SelectedItem == null) return;
+            if (CurrentMode() == "magi2") return;   // MAGI-2 不记 H3 权重
             string sel = cboCkpt.SelectedItem.ToString();
             if (sel.Length == 0 || sel.IndexOf("（", StringComparison.Ordinal) >= 0) return;
             ckptByMode[CkptModeKey(CurrentMode())] = sel;
@@ -208,6 +220,10 @@ namespace TelaStudio
                 Dictionary<string, object> d = new Dictionary<string, object>(StringComparer.Ordinal);
                 d["tela_exe"] = txtTela == null ? "" : txtTela.Text.Trim();
                 d["models_dir"] = txtModels == null ? "" : txtModels.Text.Trim();
+                d["magi2_root"] = txtMagiRoot == null ? "" : txtMagiRoot.Text.Trim();
+                d["magi2_exe"] = txtMagiExe == null ? "" : txtMagiExe.Text.Trim();
+                d["magi2_model"] = SelectedMagi2ModelKey();
+                d["magi2_text_encoder"] = SelectedMagi2TextEncoderKey();
                 Dictionary<string, object> cp = new Dictionary<string, object>(StringComparer.Ordinal);
                 foreach (KeyValuePair<string, string> kv in ckptByMode)
                     if (!string.IsNullOrEmpty(kv.Value)) cp[kv.Key] = kv.Value;

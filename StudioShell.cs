@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -44,8 +45,8 @@ namespace TelaStudio
         // 放大页控件
         TextBox txtUpscaleIn, txtUpscaleOut;
         ComboBox cboUpscaler;
-        CheckBox chkUpDetail;
-        NumericUpDown numUpInterval;
+        CheckBox chkUpDetail, chkUpChunk;
+        NumericUpDown numUpInterval, numUpChunkSec;
         Button btnUpscaleStart;
         Label lblUpHint;
 
@@ -64,16 +65,17 @@ namespace TelaStudio
             Controls.Add(navPanel);
 
             string[] names = new string[] {
-                "多模态参考 Ref2VA", "首尾帧 FL2VA", "AI 生图", "视频改写 Viggle",
+                "多模态参考 Ref2VA", "首尾帧 FL2VA", "AI 生图", "MAGI-2 生视频", "视频改写 Viggle",
                 "放大 Upscale", "控制 ControlNet", "分镜 Storyboard", "高级选项",
                 "预设中心", "生成记录", "素材库", "队列与画廊", "MCP 服务"
             };
-            string[] icons = new string[] { "◈", "▣", "✎", "▤", "⤢", "⌗", "☰", "⚙", "★", "◷", "▤", "▦", "⇄" };
+            string[] icons = new string[] { "◈", "▣", "✎", "◉", "▤", "⤢", "⌗", "☰", "⚙", "★", "◷", "▤", "▦", "⇄" };
             // 导航顺序 ≠ TabPages 顺序（局部重绘隐藏、新页随后追加），必须按页对象绑定
             navPages.Clear();
             navPages.Add(tabRef);
             navPages.Add(tabFL);
             navPages.Add(tabImg);
+            navPages.Add(tabMagi);
             navPages.Add(tabViggle);
             navPages.Add(tabUpscale);
             navPages.Add(tabControl);
@@ -93,7 +95,7 @@ namespace TelaStudio
                 b.Padding = new Padding(14, 0, 4, 0);
                 b.FlatStyle = FlatStyle.Flat;
                 b.FlatAppearance.BorderSize = 0;
-                b.SetBounds(0, 6 + i * 44, 168, 40);
+                b.SetBounds(0, 4 + i * 41, 168, 37);
                 b.BackColor = NavBg;
                 b.ForeColor = NavFg;
                 b.Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
@@ -464,6 +466,7 @@ namespace TelaStudio
 
         void BuildExtraTabs()
         {
+            BuildMagi2Tab();
             BuildUpscaleTab();
             BuildControlTab();
             BuildAdvTab();
@@ -532,6 +535,23 @@ namespace TelaStudio
             numUpInterval.SetBounds(718, 96, 60, 24);
             numUpInterval.Minimum = 1; numUpInterval.Maximum = 120; numUpInterval.Value = 15;
             tabUpscale.Controls.Add(numUpInterval);
+
+            chkUpChunk = new CheckBox();
+            chkUpChunk.Text = "长视频自动分块（防爆显存）";
+            chkUpChunk.SetBounds(12, 258, 210, 24);
+            chkUpChunk.Checked = true;
+            tabUpscale.Controls.Add(chkUpChunk);
+
+            Label u3 = new Label(); u3.Text = "每段"; u3.SetBounds(228, 261, 32, 20);
+            tabUpscale.Controls.Add(u3);
+            numUpChunkSec = new NumericUpDown();
+            numUpChunkSec.SetBounds(262, 258, 50, 24);
+            numUpChunkSec.Minimum = 2; numUpChunkSec.Maximum = 30; numUpChunkSec.Value = 5;
+            tabUpscale.Controls.Add(numUpChunkSec);
+            Label u4 = new Label(); u4.Text = "秒（按关键帧切块，块与块分别放大后再拼回原片）";
+            u4.SetBounds(320, 261, 420, 20);
+            u4.ForeColor = Color.Gray;
+            tabUpscale.Controls.Add(u4);
 
             Label o1 = new Label(); o1.Text = "输出文件（留空 = 自动放到 output）"; o1.SetBounds(12, 136, 300, 20);
             tabUpscale.Controls.Add(o1);
@@ -1121,6 +1141,220 @@ namespace TelaStudio
             return s.Length > 120 ? s.Substring(0, 120) : s;
         }
 
+        internal static bool UpscaleIsVideo(string path)
+        {
+            string e = (Path.GetExtension(path ?? "") ?? "").ToLowerInvariant();
+            return e == ".mp4" || e == ".mov" || e == ".mkv" || e == ".webm" || e == ".m4v" || e == ".avi";
+        }
+
+        static string UpQ(string s) { return "\"" + (s ?? "").Replace("\"", "\\\"") + "\""; }
+
+        static string ShortText(string s, int n)
+        {
+            s = (s ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+            return s.Length <= n ? s : s.Substring(0, n) + "…";
+        }
+
+        /// <summary>拼一次 tela render --upscaler 的参数（整段和分块共用）。</summary>
+        internal static string BuildUpscaleArgs(string input, string outFile, string spec, string modelsDir, string vram)
+        {
+            string a = "render -i " + UpQ(input) + " --upscaler \"" + spec + "\""
+                + " --models " + UpQ(modelsDir)
+                + " -o " + UpQ(outFile);
+            if (!string.IsNullOrEmpty(vram) && vram != "auto") a += " --vram-budget " + vram;
+            return a;
+        }
+
+        /// <summary>跑一次 tela render --upscaler（一段）。返回 false = 没出文件或被取消。</summary>
+        bool RunUpscaleProcess(string exe, string args, string outFile, List<string> lastErrors)
+        {
+            ProcessStartInfo si = new ProcessStartInfo(exe, args);
+            si.UseShellExecute = false;
+            si.CreateNoWindow = true;
+            si.RedirectStandardOutput = true;
+            si.RedirectStandardError = true;
+            si.WorkingDirectory = Path.GetDirectoryName(exe);
+            string ffDir = EnvFixer.FfmpegDirForPath();
+            if (ffDir != null)
+            {
+                string oldPath = si.EnvironmentVariables["PATH"];
+                si.EnvironmentVariables["PATH"] = ffDir + ";" + (oldPath == null ? "" : oldPath);
+            }
+            int ramLimit = numRamLimit != null && numRamLimit.Value > 0 ? (int)numRamLimit.Value : 0;
+            int ram = ramLimit > 0 ? ramLimit : Core.AutoRamLimitMb();
+            if (ram > 0) si.EnvironmentVariables["H3_HOST_PIN_LIMIT_MB"] = ram.ToString();
+
+            DataReceivedEventHandler onLine = delegate(object s, DataReceivedEventArgs e)
+            {
+                if (e.Data == null) return;
+                string line = e.Data.Trim();
+                if (line.Length == 0) return;
+                bool isErr = line.IndexOf("tela:", StringComparison.OrdinalIgnoreCase) >= 0
+                    || line.IndexOf("error", StringComparison.OrdinalIgnoreCase) >= 0
+                    || line.IndexOf("fail", StringComparison.OrdinalIgnoreCase) >= 0
+                    || line.IndexOf("not found", StringComparison.OrdinalIgnoreCase) >= 0
+                    || line.IndexOf("invalid", StringComparison.OrdinalIgnoreCase) >= 0
+                    || line.IndexOf("cannot", StringComparison.OrdinalIgnoreCase) >= 0
+                    || line.IndexOf("unsupported", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (isErr)
+                {
+                    lock (lastErrors)
+                    {
+                        lastErrors.Add(line.Length > 300 ? line.Substring(0, 300) : line);
+                        if (lastErrors.Count > 4) lastErrors.RemoveAt(0);
+                    }
+                }
+                if (isErr || line.IndexOf('%') >= 0 || line.IndexOf("step", StringComparison.OrdinalIgnoreCase) >= 0
+                    || line.IndexOf("upscal", StringComparison.OrdinalIgnoreCase) >= 0
+                    || line.IndexOf("vae", StringComparison.OrdinalIgnoreCase) >= 0
+                    || line.IndexOf("tela:perf", StringComparison.OrdinalIgnoreCase) >= 0)
+                    Log("  " + (line.Length > 200 ? line.Substring(0, 200) : line));
+            };
+            using (Process p = new Process())
+            {
+                p.StartInfo = si;
+                p.OutputDataReceived += onLine;
+                p.ErrorDataReceived += onLine;
+                upscaleProc = p;
+                p.Start();
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+                while (!p.HasExited)
+                {
+                    if (cancelRequested) { try { p.Kill(); } catch { } break; }
+                    Thread.Sleep(300);
+                }
+                try { p.WaitForExit(2000); } catch { }
+                upscaleProc = null;
+            }
+            return !cancelRequested && File.Exists(outFile);
+        }
+
+        /// <summary>跑一次 ffmpeg（放大分块/拼接用）。读 stderr 用事件，卡住时超时或取消能真的 Kill 掉。</summary>
+        int RunFfmpegTool(string ffmpeg, string args, out string err)
+        {
+            err = "";
+            try
+            {
+                ProcessStartInfo si = new ProcessStartInfo(ffmpeg, args);
+                si.UseShellExecute = false;
+                si.CreateNoWindow = true;
+                si.RedirectStandardError = true;
+                using (Process p = new Process())
+                {
+                    p.StartInfo = si;
+                    StringBuilder e = new StringBuilder();
+                    DataReceivedEventHandler onErr = delegate(object s, DataReceivedEventArgs ev)
+                    {
+                        if (ev.Data != null && ev.Data.Trim().Length > 0)
+                            lock (e) { if (e.Length < 8192) e.AppendLine(ev.Data); }
+                    };
+                    p.ErrorDataReceived += onErr;
+                    p.Start();
+                    upscaleProc = p;
+                    p.BeginErrorReadLine();
+                    bool timedOut = false;
+                    DateTime t0 = DateTime.UtcNow;
+                    while (!p.HasExited)
+                    {
+                        if (cancelRequested) { try { p.Kill(); } catch { } break; }
+                        if ((DateTime.UtcNow - t0).TotalSeconds > 900)
+                        { timedOut = true; try { p.Kill(); } catch { } break; }
+                        Thread.Sleep(200);
+                    }
+                    try { p.WaitForExit(3000); } catch { }
+                    upscaleProc = null;
+                    lock (e) err = e.ToString();
+                    if (timedOut)
+                    {
+                        if (err.Length == 0) err = "ffmpeg 超时";
+                        err = "ffmpeg 超过 900 秒已终止\r\n" + err;
+                        return -1;
+                    }
+                    if (cancelRequested) return -1;
+                    return p.ExitCode;
+                }
+            }
+            catch (Exception ex) { upscaleProc = null; err = ex.Message; return -1; }
+        }
+
+        /// <summary>
+        /// 长视频放大：ffmpeg 按关键帧无损切块 → 每块单独跑 tela render --upscaler（每块都是新进程，
+        /// 显存从头算；RelayVSR 一次把全部关键帧放进 DiT，15 秒这种长片就是这么爆的）→ 拼回原片。
+        /// </summary>
+        bool RunUpscaleChunked(string exe, string ffmpeg, string input, string spec, string modelsDir,
+                               string vram, int chunkSec, string outFinal, List<string> lastErrors, out string reason)
+        {
+            reason = "";
+            string tmpDir = Path.Combine(Path.GetTempPath(), "tela-studio-upscale-" + Guid.NewGuid().ToString("N").Substring(0, 10));
+            try
+            {
+                Directory.CreateDirectory(tmpDir);
+                string ext = Path.GetExtension(input);
+                if (ext.Length == 0) ext = ".mp4";
+                string pattern = Path.Combine(tmpDir, "part_%03d" + ext);
+                string segArgs = "-y -hide_banner -loglevel error -i " + UpQ(input)
+                    + " -map 0 -c copy -f segment -segment_time " + chunkSec
+                    + " -reset_timestamps 1 -avoid_negative_ts make_zero " + UpQ(pattern);
+                string err;
+                int code = RunFfmpegTool(ffmpeg, segArgs, out err);
+                if (code != 0) { reason = "ffmpeg 切块失败：" + ShortText(err, 300); return false; }
+                string[] parts = Directory.GetFiles(tmpDir, "part_*" + ext);
+                Array.Sort(parts);
+                if (parts.Length <= 1)
+                {
+                    Log("放大：切块只得到 " + parts.Length + " 段，改为整段跑");
+                    bool single = RunUpscaleProcess(exe, BuildUpscaleArgs(input, outFinal, spec, modelsDir, vram), outFinal, lastErrors);
+                    if (!single) reason = "整段放大没出文件";
+                    return single;
+                }
+
+                Log("放大：切块得到 " + parts.Length + " 段，逐段放大…");
+                List<string> outs = new List<string>();
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    if (cancelRequested) { reason = "已取消"; return false; }
+                    string upOut = Path.Combine(tmpDir, "up_" + i.ToString("00") + ext);
+                    Log("放大：分块 " + (i + 1) + "/" + parts.Length + "：" + Path.GetFileName(parts[i]));
+                    bool ok = RunUpscaleProcess(exe, BuildUpscaleArgs(parts[i], upOut, spec, modelsDir, vram), upOut, lastErrors);
+                    if (cancelRequested) { reason = "已取消"; return false; }
+                    if (!ok) { reason = "第 " + (i + 1) + "/" + parts.Length + " 块没成功"; return false; }
+                    outs.Add(upOut);
+                }
+
+                string list = Path.Combine(tmpDir, "list.txt");
+                StringBuilder sb = new StringBuilder();
+                foreach (string o in outs)
+                {
+                    string p2 = o.Replace("\\", "/").Replace("'", "'\\''");
+                    sb.AppendLine("file '" + p2 + "'");
+                }
+                File.WriteAllText(list, sb.ToString(), new UTF8Encoding(false));
+                bool mp4 = outFinal.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase);
+                string cat = "-y -hide_banner -loglevel error -f concat -safe 0 -i " + UpQ(list) + " -c copy"
+                    + (mp4 ? " -movflags +faststart" : "") + " " + UpQ(outFinal);
+                code = RunFfmpegTool(ffmpeg, cat, out err);
+                if (cancelRequested) return false;
+                if (code != 0 || !File.Exists(outFinal))
+                {
+                    Log("放大：直接拼接失败，改为重新编码拼接…");
+                    cat = "-y -hide_banner -loglevel error -f concat -safe 0 -i " + UpQ(list)
+                        + " -c:v libx264 -preset medium -crf 16 -c:a aac -b:a 192k " + UpQ(outFinal);
+                    code = RunFfmpegTool(ffmpeg, cat, out err);
+                }
+                if (cancelRequested) return false;
+                if (code != 0 || !File.Exists(outFinal))
+                {
+                    reason = "分块拼回原片失败：" + ShortText(err, 300);
+                    return false;
+                }
+                Log("放大：分块已拼回 " + outFinal);
+                return true;
+            }
+            catch (Exception ex) { reason = ex.Message; return false; }
+            finally { try { if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true); } catch { } }
+        }
+
         void StartUpscale()
         {
             if (worker != null && worker.IsAlive) { Log("已有任务在跑"); return; }
@@ -1224,7 +1458,6 @@ namespace TelaStudio
                     Log("提醒：系统里还有 " + others.Length + " 个 tela.exe 在占显存，放大可能还是显存不够。");
             }
             catch { }
-            int ramLimit = numRamLimit != null && numRamLimit.Value > 0 ? (int)numRamLimit.Value : 0;
 
             cancelRequested = false;
             btnStart.Enabled = false;
@@ -1234,72 +1467,52 @@ namespace TelaStudio
             bar.MarqueeAnimationSpeed = 30;
             SetStatus("放大中…");
 
+            bool upDoChunk = chkUpChunk != null && chkUpChunk.Checked;
+            int upChunkSec = numUpChunkSec == null ? 5 : (int)numUpChunkSec.Value;
+            bool upIsVideo = UpscaleIsVideo(input);
             string outFinal = outPath;
             List<string> lastErrors = new List<string>();
             worker = new Thread(delegate ()
             {
                 try
                 {
-                    ProcessStartInfo si = new ProcessStartInfo(exe, args);
-                    si.UseShellExecute = false;
-                    si.CreateNoWindow = true;
-                    si.RedirectStandardOutput = true;
-                    si.RedirectStandardError = true;
-                    si.WorkingDirectory = Path.GetDirectoryName(exe);
-                    string ffDir = EnvFixer.FfmpegDirForPath();
-                    if (ffDir != null)
+                    if (upDoChunk && upIsVideo)
                     {
-                        string oldPath = si.EnvironmentVariables["PATH"];
-                        si.EnvironmentVariables["PATH"] = ffDir + ";" + (oldPath == null ? "" : oldPath);
-                    }
-                    int ram = ramLimit > 0 ? ramLimit : Core.AutoRamLimitMb();
-                    if (ram > 0) si.EnvironmentVariables["H3_HOST_PIN_LIMIT_MB"] = ram.ToString();
-
-                    DataReceivedEventHandler onLine = delegate(object s, DataReceivedEventArgs e)
-                    {
-                        if (e.Data == null) return;
-                        string line = e.Data.Trim();
-                        if (line.Length == 0) return;
-                        bool isErr = line.IndexOf("tela:", StringComparison.OrdinalIgnoreCase) >= 0
-                            || line.IndexOf("error", StringComparison.OrdinalIgnoreCase) >= 0
-                            || line.IndexOf("fail", StringComparison.OrdinalIgnoreCase) >= 0
-                            || line.IndexOf("not found", StringComparison.OrdinalIgnoreCase) >= 0
-                            || line.IndexOf("invalid", StringComparison.OrdinalIgnoreCase) >= 0
-                            || line.IndexOf("cannot", StringComparison.OrdinalIgnoreCase) >= 0
-                            || line.IndexOf("unsupported", StringComparison.OrdinalIgnoreCase) >= 0;
-                        if (isErr)
+                        double durSec = 0;
+                        EnvFixer.VideoFrameCount(input, out durSec);
+                        if (durSec > upChunkSec + 0.5)
                         {
-                            lock (lastErrors)
+                            string ffmpeg = EnvFixer.FindFfmpeg();
+                            if (ffmpeg.Length == 0)
                             {
-                                lastErrors.Add(line.Length > 300 ? line.Substring(0, 300) : line);
-                                if (lastErrors.Count > 4) lastErrors.RemoveAt(0);
+                                Finish(false, "放大自动分块要用 ffmpeg：先「环境检测」→「一键安装缺失项」把 ffmpeg 装上（或取消勾选「长视频自动分块」）");
+                                return;
                             }
+                            Log("放大：视频约 " + durSec.ToString("0.0") + " 秒，按 " + upChunkSec + " 秒自动分块（ffmpeg 无损切块，放大完再拼回）");
+                            string whyChunk;
+                            bool chunked = RunUpscaleChunked(exe, ffmpeg, input, spec, modelsDir, vram, upChunkSec, outFinal, lastErrors, out whyChunk);
+                            if (cancelRequested) { Finish(false, "已取消放大"); return; }
+                            if (!chunked)
+                            {
+                                string why = "";
+                                lock (lastErrors)
+                                    if (lastErrors.Count > 0)
+                                        why = "\r\n\r\n引擎最后说：" + Environment.NewLine
+                                            + string.Join(Environment.NewLine, lastErrors.ToArray());
+                                Finish(false, "放大失败：" + whyChunk + why);
+                                return;
+                            }
+                            Log("放大完成：" + outFinal);
+                            try { Process.Start("explorer.exe", "/select,\"" + outFinal + "\""); } catch { }
+                            Finish(true, "放大完成 → " + outFinal);
+                            return;
                         }
-                        if (isErr || line.IndexOf('%') >= 0 || line.IndexOf("step", StringComparison.OrdinalIgnoreCase) >= 0
-                            || line.IndexOf("upscal", StringComparison.OrdinalIgnoreCase) >= 0
-                            || line.IndexOf("vae", StringComparison.OrdinalIgnoreCase) >= 0
-                            || line.IndexOf("tela:perf", StringComparison.OrdinalIgnoreCase) >= 0)
-                            Log("  " + (line.Length > 200 ? line.Substring(0, 200) : line));
-                    };
-                    using (Process p = new Process())
-                    {
-                        p.StartInfo = si;
-                        p.OutputDataReceived += onLine;
-                        p.ErrorDataReceived += onLine;
-                        upscaleProc = p;
-                        p.Start();
-                        p.BeginOutputReadLine();
-                        p.BeginErrorReadLine();
-                        while (!p.HasExited)
-                        {
-                            if (cancelRequested) { try { p.Kill(); } catch { } break; }
-                            Thread.Sleep(300);
-                        }
-                        upscaleProc = null;
+                        Log("放大：视频约 " + durSec.ToString("0.0") + " 秒，不用分块，直接整段跑");
                     }
 
+                    bool ran = RunUpscaleProcess(exe, args, outFinal, lastErrors);
                     if (cancelRequested) { Finish(false, "已取消放大"); return; }
-                    if (!File.Exists(outFinal))
+                    if (!ran)
                     {
                         string why = "";
                         lock (lastErrors)
