@@ -170,6 +170,8 @@ namespace TelaStudio
                 CheckTela();
                 RefreshResources();
                 ApplySavedSelections();
+                ApplySession();
+                FormClosing += delegate { SaveSession(); };
                 WireSettingsEvents();
                 SyncMode();
                 if (mcpAutoStartPending && chkMcpOn != null && !chkMcpOn.Checked)
@@ -2684,6 +2686,7 @@ namespace TelaStudio
         void StartJob()
         {
             if (worker != null && worker.IsAlive) { Log("已有任务在跑"); return; }
+            SaveSession();   // 开跑前先存一份参数：中途崩溃或被强关，下次打开也能恢复
             // 「放大」页自己跑引擎，「控制/高级」是参数页：都要先说清楚，别拿空提示词去跑
             string m0 = CurrentMode();
             if (m0 == "upscale") { StartUpscale(); return; }

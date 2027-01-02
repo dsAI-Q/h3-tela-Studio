@@ -94,6 +94,14 @@ namespace TelaStudio
             if (j.Magi2Lora == null) j.Magi2Lora = "";
             if (j.Magi2LoraStrength <= 0) j.Magi2LoraStrength = 1.0;
             if (j.Magi2Fps <= 0) j.Magi2Fps = 12.5;
+            // 倍率只认两个值：手工改坏成 "3x"、"2X" 的记录要在这里拉回来，
+            // 否则「再来一次」会一路跑到第二步才被 worker 拒绝，白白浪费一轮生成
+            if (j.Magi2RefinerScale != "trained" && j.Magi2RefinerScale != "2x") j.Magi2RefinerScale = "trained";
+            if (j.Magi2RefinerNoise < 1 || j.Magi2RefinerNoise > 600) j.Magi2RefinerNoise = 220;
+            if (j.Magi2RefinerDir == null) j.Magi2RefinerDir = "";
+            if (j.Magi2RefinerLoraDir == null) j.Magi2RefinerLoraDir = "";
+            if (j.Magi2RefinerPython == null) j.Magi2RefinerPython = "";
+            if (j.Magi2RefineSourceId == null) j.Magi2RefineSourceId = "";
             for (int i = 0; i < j.Loras.Count; i++)
             {
                 if (j.Loras[i] == null) j.Loras[i] = new LoraPick();

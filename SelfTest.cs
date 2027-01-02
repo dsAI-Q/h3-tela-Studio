@@ -639,6 +639,103 @@ namespace TelaStudio
                 }
                 catch (Exception ex) { Check(false, "设置持久化测试抛异常：" + ex.Message); }
             }
+            // 会话保存/恢复：直接测静态的存取函数（不建窗口），覆盖「拍快照 → 改掉 → 套回来 → 越界不搞坏控件」
+            try
+            {
+                System.Windows.Forms.TextBox sTb = new System.Windows.Forms.TextBox(); sTb.Text = "上次的提示词";
+                System.Windows.Forms.NumericUpDown sNum = new System.Windows.Forms.NumericUpDown(); sNum.Minimum = 0; sNum.Maximum = 100; sNum.Value = 33;
+                System.Windows.Forms.ComboBox sCb = new System.Windows.Forms.ComboBox(); sCb.Items.AddRange(new object[] { "lcm 快速", "euler 质量" }); sCb.SelectedIndex = 1;
+                System.Windows.Forms.CheckBox sCk = new System.Windows.Forms.CheckBox(); sCk.Checked = true;
+                List<KeyValuePair<string, System.Windows.Forms.Control>> sList = new List<KeyValuePair<string, System.Windows.Forms.Control>>();
+                sList.Add(new KeyValuePair<string, System.Windows.Forms.Control>("tb", sTb));
+                sList.Add(new KeyValuePair<string, System.Windows.Forms.Control>("num", sNum));
+                sList.Add(new KeyValuePair<string, System.Windows.Forms.Control>("cb", sCb));
+                sList.Add(new KeyValuePair<string, System.Windows.Forms.Control>("ck", sCk));
+
+                Dictionary<string, object> snap = MainForm.SnapshotControls(sList);
+                Check(snap.Count == 5 && (string)snap["tb"] == "上次的提示词"
+                    && Convert.ToDouble(snap["num"], System.Globalization.CultureInfo.InvariantCulture) == 33
+                    && (string)snap["cb#t"] == "euler 质量" && Convert.ToInt32(snap["cb#i"], System.Globalization.CultureInfo.InvariantCulture) == 1
+                    && (bool)snap["ck"], "会话快照能拍下提示词/数字/下拉/勾选");
+
+                sTb.Text = ""; sNum.Value = 5; sCb.SelectedIndex = 0; sCk.Checked = false;
+                int restored = MainForm.RestoreControls(sList, snap, null);
+                Check(restored == 4 && sTb.Text == "上次的提示词" && sNum.Value == 33 && sCb.SelectedIndex == 1 && sCk.Checked,
+                    "会话恢复能把快照套回控件");
+
+                Dictionary<string, object> sBad = new Dictionary<string, object>();
+                sBad["num"] = 9999.0;
+                sBad["cb#i"] = 99;
+                sBad["cb#t"] = "本机没有的选项";
+                MainForm.RestoreControls(sList, sBad, null);
+                Check(sNum.Value == 100 && sCb.SelectedIndex == 1, "越界/不存在的值被夹回合法范围，不改坏控件");
+            }
+            catch (Exception ex) { Check(false, "会话存取自检抛异常：" + ex.Message); }
+
+            // 数字签名校验：没签名的 exe 必须被拒；系统自带的微软签名文件应当通过（证书链不完整的环境记 SKIP）
+            try
+            {
+                string sigDir = MakeTempDir("tela_selftest_sig_");
+                if (sigDir == null) Console.WriteLine("SKIP  签名校验（临时目录不可写）");
+                else
+                {
+                    string unsigned = Path.Combine(sigDir, "unsigned.exe");
+                    File.WriteAllBytes(unsigned, new byte[] { 0x4D, 0x5A, 0x00, 0x01, 0x02, 0x03 });
+                    string why1;
+                    bool okUnsigned = EnvFixer.VerifySignedBy(unsigned, "Microsoft", out why1);
+                    Check(!okUnsigned && why1.Length > 0, "没签名的 exe 被拒绝（" + why1 + "）");
+
+                    string sys = Path.Combine(Environment.SystemDirectory, "kernel32.dll");
+                    if (File.Exists(sys))
+                    {
+                        string why2;
+                        if (EnvFixer.VerifySignedBy(sys, "Microsoft", out why2)) Check(true, "微软签名的系统文件通过校验");
+                        else Console.WriteLine("SKIP  系统文件签名校验未通过（" + why2 + "），可能本机证书链不完整");
+                    }
+                }
+            }
+            catch (Exception ex) { Check(false, "签名校验自检抛异常：" + ex.Message); }
+
+            // tela 压缩包校验：结构对、且没有会写到目录外的条目，才允许解压安装
+            try
+            {
+                string zDir = MakeTempDir("tela_selftest_zip_");
+                if (zDir == null) Console.WriteLine("SKIP  压缩包校验（临时目录不可写）");
+                else
+                {
+                    string zGood = Path.Combine(zDir, "good.zip");
+                    using (System.IO.Compression.ZipArchive z = System.IO.Compression.ZipFile.Open(zGood, System.IO.Compression.ZipArchiveMode.Create))
+                    {
+                        System.IO.Compression.ZipArchiveEntry e = z.CreateEntry("bin/tela.exe");
+                        using (Stream s = e.Open())
+                        {
+                            byte[] b = Encoding.UTF8.GetBytes("fake tela");
+                            s.Write(b, 0, b.Length);
+                        }
+                    }
+                    string zWhy;
+                    Check(ModelDownloadForm.VerifyTelaZip(zGood, out zWhy), "包里有 bin\\tela.exe 时通过校验");
+
+                    string zNoExe = Path.Combine(zDir, "noexe.zip");
+                    using (System.IO.Compression.ZipArchive z = System.IO.Compression.ZipFile.Open(zNoExe, System.IO.Compression.ZipArchiveMode.Create))
+                        z.CreateEntry("readme.txt");
+                    Check(!ModelDownloadForm.VerifyTelaZip(zNoExe, out zWhy), "包里没有 bin\\tela.exe 时拒绝（" + zWhy + "）");
+
+                    string zEvil = Path.Combine(zDir, "evil.zip");
+                    using (System.IO.Compression.ZipArchive z = System.IO.Compression.ZipFile.Open(zEvil, System.IO.Compression.ZipArchiveMode.Create))
+                    {
+                        z.CreateEntry("bin/tela.exe");
+                        z.CreateEntry("../../evil.txt");
+                    }
+                    Check(!ModelDownloadForm.VerifyTelaZip(zEvil, out zWhy), "包里有 ../ 越界条目时拒绝（" + zWhy + "）");
+
+                    string zBroken = Path.Combine(zDir, "broken.zip");
+                    File.WriteAllBytes(zBroken, new byte[] { 0x50, 0x4B, 0x03, 0x04, 0x00, 0x00 });
+                    Check(!ModelDownloadForm.VerifyTelaZip(zBroken, out zWhy), "坏包/没下完整时拒绝（" + zWhy + "）");
+                }
+            }
+            catch (Exception ex) { Check(false, "压缩包校验自检抛异常：" + ex.Message); }
+
             // MCP 自检要真起一个回环 HttpListener：某些受限环境（降权的子进程、缺 HTTP.sys）起不来，
             // 那是环境问题不是代码问题，报告成 SKIP 而不是 FAIL；正常双击运行时这一组会全跑。
             if (!System.Net.HttpListener.IsSupported)
@@ -818,6 +915,12 @@ namespace TelaStudio
                 "MAGI-2 --video-vae 有 wan.tmap 时传 tmap（不是 .pth）");
             Check(MainForm.Magi2WanTmapPath(@"C:\m\bin\tela.exe") == @"C:\m\cache\wan.tmap",
                 "MAGI-2 wan.tmap 路径约定：tela.exe 上一级\\cache\\wan.tmap");
+            mp.EarTmap = @"C:\m\cache\ear.tmap";
+            string ma3c = MainForm.BuildMagi2Args(mr, mp);
+            Check(ma3c.IndexOf("--audio-vae \"C:\\m\\cache\\ear.tmap\"") >= 0,
+                "MAGI-2 --audio-vae 有 ear.tmap 时传 tmap（不是 .pyt）");
+            Check(MainForm.Magi2EarTmapPath(@"C:\m\bin\tela.exe") == @"C:\m\cache\ear.tmap",
+                "MAGI-2 ear.tmap 路径约定：tela.exe 上一级\\cache\\ear.tmap");
             mr.Mode = "r2v";
             string ma4 = MainForm.BuildMagi2Args(mr, mp);
             Check(ma4.IndexOf("--r2v-image-1 \"C:\\i.png\"") >= 0 && ma4.IndexOf("--metadata none") >= 0, "MAGI-2 参考图用 --r2v-image-1 且不嵌本机路径");
@@ -997,6 +1100,156 @@ namespace TelaStudio
                 && voargs.IndexOf("--r2v-image-1") < 0,
                 "MAGI-2 R2V 可以只拿 1 段参考视频（没有参考图也行）");
             Check(MainForm.IsGenerationMode("magi2"), "MAGI-2 算生成页（队列能记住 lastGenMode）");
+
+            // ---- MAGI-2 Refiner 二采 ----
+            int rtw, rth;
+            MainForm.Magi2TrainedSize(896, 512, out rtw, out rth);
+            Check(rtw == 1920 && rth == 1088, "MAGI-2 精修训练尺寸：896×512 → 1920×1088");
+            MainForm.Magi2TrainedSize(512, 896, out rtw, out rth);
+            Check(rtw == 1088 && rth == 1920, "MAGI-2 精修训练尺寸：竖屏 512×896 → 1088×1920");
+            MainForm.Magi2TrainedSize(640, 352, out rtw, out rth);
+            Check(rtw == 1360 && rth == 752, "MAGI-2 精修训练尺寸：640×352 → 1360×752（不是 112/128 倍数的边按 round(n*17/8/16)*16）");
+            Check(MainForm.Magi2RefinePlan(640, 352, 12.5, "2x", 220, out rtw, out rth).Length == 0
+                && rtw == 1280 && rth == 704, "MAGI-2 精修精确 2 倍：640×352 → 1280×704");
+            Check(MainForm.Magi2RefinePlan(640, 352, 25, "2x", 220, out rtw, out rth).Length > 0,
+                "MAGI-2 精修拒绝 25 fps 原片（引擎只在 12.5 fps 时导出采样数据）");
+            Check(MainForm.Magi2RefinePlan(640, 352, 12.5, "3x", 220, out rtw, out rth).Length > 0,
+                "MAGI-2 精修拒绝未知倍率");
+            Check(MainForm.Magi2RefinePlan(640, 352, 12.5, "2x", 0, out rtw, out rth).Length > 0
+                && MainForm.Magi2RefinePlan(640, 352, 12.5, "2x", 601, out rtw, out rth).Length > 0,
+                "MAGI-2 精修重绘强度限制在 1..600");
+            Check(MainForm.Magi2RefinerCacheRoot(@"C:\m\bin\tela.exe") == @"C:\m\bin\cache"
+                && MainForm.Magi2RefinerWorkerPy(@"C:\m\bin\tela.exe") == @"C:\m\tools\refine\worker.py",
+                "MAGI-2 精修路径：采样数据写引擎工作目录下的 cache，worker.py 在包根的 tools/refine");
+            int rpc, rpt;
+            Check(MainForm.TryParseRefinerProgress("精修 12 / 30 层", out rpc, out rpt) && rpc == 12 && rpt == 30
+                && MainForm.TryParseRefinerProgress("解码 40 / 125 帧", out rpc, out rpt) && rpc == 40 && rpt == 125
+                && !MainForm.TryParseRefinerProgress("模型已加载 · 3.2 秒", out rpc, out rpt),
+                "MAGI-2 精修进度行能解析出当前/总数（逐层、逐帧两种）");
+            string rargs = MainForm.BuildMagi2RefinerArgs(@"C:\p\worker.py", @"C:\m\model.safetensors", @"C:\m\lora.safetensors",
+                @"C:\t\turbo.safetensors", @"C:\c\samples.safetensors", @"C:\o\x.mp4.part", @"C:\o\x.mp4", @"C:\ff\ffmpeg.exe",
+                "trained", 220, 42, 1920, 1088, true);
+            Check(rargs.IndexOf("-I -B -u") >= 0 && rargs.IndexOf("render") >= 0
+                && rargs.IndexOf("--scale trained") >= 0 && rargs.IndexOf("--noise 220") >= 0
+                && rargs.IndexOf("--seed 42") >= 0 && rargs.IndexOf("--width 1920") >= 0
+                && rargs.IndexOf("--height 1088") >= 0 && rargs.IndexOf("--audio") >= 0
+                && rargs.IndexOf("--input \"C:\\c\\samples.safetensors\"") >= 0
+                && rargs.IndexOf("--source \"C:\\o\\x.mp4\"") >= 0,
+                "MAGI-2 精修命令行参数齐全（worker.py render + 模型/LoRA/Turbo/输入/输出/源片/ffmpeg/倍率/强度/种子/宽高）");
+            string rmod, rlora, rprec;
+            Check(MainForm.Magi2ResolveRefinerFiles("", "", out rmod, out rlora, out rprec).Length > 0,
+                "MAGI-2 精修没选模型目录时给出可读原因");
+            Check(MainForm.Magi2ResolveRefinerFiles(@"C:\不存在的目录", "", out rmod, out rlora, out rprec).Length > 0,
+                "MAGI-2 精修模型目录不存在时给出可读原因");
+            string rdir = MakeTempDir("magi2refiner_");
+            if (rdir != null)
+            {
+                try
+                {
+                    string rissue = MainForm.Magi2ResolveRefinerFiles(rdir, "", out rmod, out rlora, out rprec);
+                    Check(rmod.Length == 0 && rlora.Length == 0 && rissue.IndexOf("没找到完整的精修模型", StringComparison.Ordinal) >= 0,
+                        "MAGI-2 精修：目录里没有权重时明确说缺什么（不会拿同名的不完整文件凑数）");
+                }
+                finally { try { Directory.Delete(rdir, true); } catch { } }
+            }
+            // 精修参数要跟着快照进队列和生成记录
+            mj.Magi2Refiner = true; mj.Magi2RefinerScale = "2x"; mj.Magi2RefinerNoise = 180;
+            mj.Magi2RefinerDir = @"C:\r"; mj.Magi2RefinerLoraDir = @"C:\l"; mj.Magi2RefinerPython = @"C:\py\python.exe";
+            mj.Magi2RefinerAuto = false;
+            RenderJob mjr = MainForm.CloneJob(mj);
+            Check(mjr.Magi2Refiner && mjr.Magi2RefinerScale == "2x" && mjr.Magi2RefinerNoise == 180
+                && mjr.Magi2RefinerDir == @"C:\r" && mjr.Magi2RefinerLoraDir == @"C:\l"
+                && mjr.Magi2RefinerPython == @"C:\py\python.exe" && !mjr.Magi2RefinerAuto,
+                "MAGI-2 精修参数进队列快照（CloneJob 完整复制）");
+            string rhex = Path.Combine(TempBase(), "tela_magi2_refiner_" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                List<HistoryEntry> rhl = new List<HistoryEntry>();
+                HistoryEntry rhe = new HistoryEntry();
+                rhe.Id = "magi2-r1"; rhe.CreatedAt = "2027-01-02 10:00:00"; rhe.Mode = "magi2";
+                rhe.Prompt = "精修记录读回"; rhe.Status = "done"; rhe.Job = mjr;
+                rhl.Add(rhe);
+                string rerr;
+                bool rsaved = HistoryStore.Save(rhex, rhl, out rerr);
+                List<HistoryEntry> rback = HistoryStore.Load(rhex, out rerr);
+                Check(rsaved && rback.Count == 1 && rback[0].Job != null && rback[0].Job.Magi2Refiner
+                    && rback[0].Job.Magi2RefinerScale == "2x" && rback[0].Job.Magi2RefinerNoise == 180
+                    && rback[0].Job.Magi2RefinerDir == @"C:\r" && rback[0].Job.Magi2RefinerLoraDir == @"C:\l"
+                    && rback[0].Job.Magi2RefinerPython == @"C:\py\python.exe" && !rback[0].Job.Magi2RefinerAuto,
+                    "MAGI-2 精修参数能进生成记录并完整读回");
+            }
+            finally { try { File.Delete(rhex); } catch { } }
+            Check(MainForm.Magi2RefinerPythonCandidates("") != null, "MAGI-2 精修 Python 候选枚举不抛异常");
+            // 「只精修上次原片」的标记也要跟着快照走：重跑时靠它回到第二步，而不是按默认尺寸再生成一段
+            mj.Magi2RefineOnly = true; mj.Magi2RefineSourceId = "0123456789abcdef0123456789abcdef";
+            RenderJob mjo = MainForm.CloneJob(mj);
+            Check(mjo.Magi2RefineOnly && mjo.Magi2RefineSourceId == "0123456789abcdef0123456789abcdef",
+                "MAGI-2 只精修标记进队列快照（CloneJob 完整复制）");
+            string rhex2 = Path.Combine(TempBase(), "tela_magi2_refiner2_" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                // 手工造一条坏记录：倍率写成 3x、强度越界、只精修相关字段一个都没写
+                RenderJob badJob = new RenderJob();
+                badJob.Mode = "magi2"; badJob.Prompt = "坏记录"; badJob.Magi2Refiner = true;
+                badJob.Magi2RefinerScale = "3x"; badJob.Magi2RefinerNoise = 999;
+                HistoryEntry badEntry = new HistoryEntry();
+                badEntry.Id = "magi2-r2"; badEntry.CreatedAt = "2027-01-02 11:00:00"; badEntry.Mode = "magi2";
+                badEntry.Prompt = "坏记录"; badEntry.Status = "done"; badEntry.Job = badJob;
+                List<HistoryEntry> badList = new List<HistoryEntry>(); badList.Add(badEntry);
+                string rerr2;
+                HistoryStore.Save(rhex2, badList, out rerr2);
+                List<HistoryEntry> badBack = HistoryStore.Load(rhex2, out rerr2);
+                Check(badBack.Count == 1 && badBack[0].Job != null && badBack[0].Job.Magi2RefinerScale == "trained"
+                    && badBack[0].Job.Magi2RefinerNoise == 220 && !badBack[0].Job.Magi2RefineOnly
+                    && badBack[0].Job.Magi2RefineSourceId == "" && badBack[0].Job.Magi2RefinerAuto,
+                    "MAGI-2 精修：坏倍率/越界强度/缺字段的记录读回来会被拉回默认值");
+            }
+            finally { try { File.Delete(rhex2); } catch { } }
+            // 采样数据索引：原片尺寸/种子/帧数/步数都要能带回来，「只精修」的记录才不会显示成默认参数
+            string sroot = MakeTempDir("magi2src_");
+            if (sroot != null)
+            {
+                try
+                {
+                    string sbin = Path.Combine(sroot, "bin");
+                    string sid = "0123456789abcdef0123456789abcdef";
+                    string sfolder = Path.Combine(sbin, "cache", "refine-" + sid);
+                    Directory.CreateDirectory(sfolder);
+                    string sexe = Path.Combine(sbin, "tela.exe");
+                    File.WriteAllBytes(sexe, new byte[] { 1, 2, 3 });
+                    string ssamples = Path.Combine(sfolder, "samples.safetensors");
+                    File.WriteAllBytes(ssamples, new byte[512]);
+                    string sout = Path.Combine(sroot, "orig.mp4");
+                    File.WriteAllBytes(sout, new byte[1024]);
+                    string swerr = MainForm.Magi2WriteRefineSource(sfolder, sid, sout, 640, 352, 42, true, "model-x",
+                        new FileInfo(ssamples).Length, 63, 6);
+                    List<MainForm.Magi2RefineSource> ssrcs = MainForm.Magi2ListRefineSources(sexe);
+                    Check(swerr.Length == 0 && ssrcs.Count == 1 && ssrcs[0].Id == sid && ssrcs[0].Width == 640
+                        && ssrcs[0].Height == 352 && ssrcs[0].Seed == 42 && ssrcs[0].Audio
+                        && ssrcs[0].Frames == 63 && ssrcs[0].Steps == 6,
+                        "MAGI-2 精修：采样数据索引读写自洽（原片尺寸/种子/帧数/步数都带回来）");
+                }
+                finally { try { Directory.Delete(sroot, true); } catch { } }
+            }
+            // 目标分辨率按采样数据自己的尺寸算：引擎要是把请求尺寸取整过，用请求值算会被 worker 判不符
+            string sfile = Path.Combine(TempBase(), "tela_magi2_samples_" + Guid.NewGuid().ToString("N") + ".safetensors");
+            try
+            {
+                string shead = "{\"video\":{\"dtype\":\"F32\",\"shape\":[48,7,22,40],\"data_offsets\":[0,1182720]},"
+                    + "\"text\":{\"dtype\":\"BF16\",\"shape\":[1,5120],\"data_offsets\":[1182720,1192960]}}";
+                byte[] shb = System.Text.Encoding.UTF8.GetBytes(shead);
+                byte[] sall = new byte[8 + shb.Length + 64];
+                long shl = shb.Length;
+                for (int k = 0; k < 8; k++) sall[k] = (byte)((shl >> (8 * k)) & 0xFF);
+                Buffer.BlockCopy(shb, 0, sall, 8, shb.Length);
+                File.WriteAllBytes(sfile, sall);
+                int sszw, sszh;
+                Check(MainForm.Magi2ReadSamplesSize(sfile, out sszw, out sszh) && sszw == 640 && sszh == 352,
+                    "MAGI-2 精修：能从采样数据文件头读出实际尺寸（潜变量 40×22 → 640×352）");
+                Check(!MainForm.Magi2ReadSamplesSize(Path.Combine(TempBase(), "不存在的采样数据.safetensors"), out sszw, out sszh),
+                    "MAGI-2 精修：采样数据读不出来时退回原片请求值，不抛异常");
+            }
+            finally { try { File.Delete(sfile); } catch { } }
 
             string hexFile = Path.Combine(TempBase(), "tela_magi2_history_" + Guid.NewGuid().ToString("N") + ".json");
             try

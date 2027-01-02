@@ -13,7 +13,7 @@ namespace TelaStudio
 {
     public static class AppInfo
     {
-        public const string Version = "0.9.0";
+        public const string Version = "0.9.2";
         public const string Title = "大圣Ai · tela-Studio";
         // 默认连本机 tela serve 的 8765；可用环境变量 TELA_STUDIO_ENGINE_PORT 临时换口
         // （测试/同机已有 8765 服务时用，正常启动仍走 8765）。
@@ -287,6 +287,19 @@ namespace TelaStudio
         public bool Magi2Spark;
         public bool Magi2Preview = true;        // 采样过程动态预览（默认开）
         public double Magi2VramGb, Magi2RamGb;
+
+        // ---- MAGI-2 Refiner 二采（第一步导出采样数据，第二步独立 Python 进程精修）----
+        public bool Magi2Refiner;                        // 启用精修
+        public string Magi2RefinerScale = "trained";     // trained | 2x
+        public int Magi2RefinerNoise = 220;              // 重绘强度 1..600
+        public string Magi2RefinerDir = "";              // 精修模型目录（INT8 或 BF16）
+        public string Magi2RefinerLoraDir = "";          // 一步 LoRA 目录（空 = 同模型目录）
+        public string Magi2RefinerPython = "";           // 精修用的 python.exe（空 = 自动找带 CUDA torch 的）
+        public bool Magi2RefinerAuto = true;             // 第一步成功后自动接着跑第二步
+        // 「只精修上次原片」产生的记录：成片是精修版，不是新生成。复用/再来一次必须认这个标记，
+        // 否则会当成普通生成、按默认尺寸再跑一遍整段生成（和用户点那一下的意思完全不符）
+        public bool Magi2RefineOnly;
+        public string Magi2RefineSourceId = "";          // 对应 cache\refine-<id>；采样数据不在了就明确报错，不悄悄换一条原片
     }
 
     /// <summary>分镜里的一个镜头。</summary>

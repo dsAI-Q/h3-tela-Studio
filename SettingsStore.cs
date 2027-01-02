@@ -16,9 +16,13 @@ namespace TelaStudio
             get { return Path.Combine(AppInfo.DataDir, "settings.json"); }
         }
 
+        public static string LastLoadError = "";      // 上次 Load 失败的原因（给界面打日志用）
+        public static string LastBadFileBackup = "";   // 解析失败时旧文件被挪到哪
+
         public static Dictionary<string, object> Load(string path)
         {
             Dictionary<string, object> empty = new Dictionary<string, object>(StringComparer.Ordinal);
+            LastLoadError = ""; LastBadFileBackup = "";
             try
             {
                 if (string.IsNullOrEmpty(path) || !File.Exists(path)) return empty;
@@ -29,8 +33,20 @@ namespace TelaStudio
                 Dictionary<string, object> d = js.DeserializeObject(text) as Dictionary<string, object>;
                 return d ?? empty;
             }
-            catch
+            catch (Exception ex)
             {
+                LastLoadError = ex.Message;
+                // 解析失败的文件先留一份：否则下一次保存会把用户原来的设置直接覆盖掉
+                try
+                {
+                    if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                    {
+                        string bak = path + ".bad-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                        File.Move(path, bak);
+                        LastBadFileBackup = bak;
+                    }
+                }
+                catch { }
                 return empty;
             }
         }

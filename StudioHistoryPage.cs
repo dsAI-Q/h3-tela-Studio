@@ -326,6 +326,14 @@ namespace TelaStudio
                 if (j.Magi2Spark) sb.Append("　Spark");
                 if (!string.IsNullOrEmpty(j.Magi2Lora)) sb.Append("　LoRA ").Append(Path.GetFileName(j.Magi2Lora));
                 sb.AppendLine();
+                if (j.Magi2Refiner)
+                {
+                    sb.Append("Refiner 二采：").Append(j.Magi2RefinerScale == "2x" ? "精确 2 倍" : "训练尺寸")
+                      .Append("　重绘强度 ").Append(j.Magi2RefinerNoise);
+                    if (j.Magi2RefineOnly) sb.Append("　（只精修上次原片：成片是精修版）");
+                    else if (!j.Magi2RefinerAuto) sb.Append("　（只导出采样数据，未自动精修）");
+                    sb.AppendLine();
+                }
             }
             sb.Append("成片：").Append(string.IsNullOrEmpty(h.Output) ? "（没有成片）" : Path.GetFileName(h.Output));
             if (h.Status != "done" && !string.IsNullOrEmpty(h.Error))
@@ -793,6 +801,17 @@ namespace TelaStudio
             RenderJob job = CloneJob(h.Job);
             job.RunId = Guid.NewGuid().ToString("N");
             job.Seed = job.Seed >= 0 ? job.Seed + 1 : -1;
+            if (job.Mode == "magi2" && job.Magi2RefineOnly)
+            {
+                // 这条是「只精修上次原片」的记录：回到第二步重跑，不当普通生成（否则会按快照里的尺寸
+                // 重新生成一段新原片，和用户点「再来一次」的意思完全不符）。
+                // 种子也不动——第二步要和原片用同一个种子，改了就不是同一条精修了。
+                job.Seed = h.Job.Seed;
+                if (string.IsNullOrEmpty(job.Magi2Exe)) job.Magi2Exe = (txtMagiExe.Text ?? "").Trim();
+                if (string.IsNullOrEmpty(job.Magi2Root)) job.Magi2Root = (txtMagiRoot.Text ?? "").Trim();
+                StartMagi2Job(job);     // RunMagi2Job 看到 Magi2RefineOnly 会走第二步
+                return;
+            }
             if (job.Mode == "magi2")
             {
                 // MAGI-2 走自己的 tela.exe，不碰 H3 那套模型目录/权重预检

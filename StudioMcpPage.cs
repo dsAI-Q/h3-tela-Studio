@@ -18,6 +18,9 @@ namespace TelaStudio
         Label lblMcpState, lblDshSteps;
         McpServer mcp;
         bool mcpQuietStart;   // 启动时按上次设置自动开 MCP：失败只写日志，不弹窗
+        bool mcpRollingBack;      // 正在把勾选框拨回去（启动失败回滚），这次 CheckedChanged 不算用户改主意
+        bool mcpKeepEnabledPref;  // 开 MCP 失败后记住「本来想开着」：关窗自动保存时不能把它写成关闭，
+                                  // 否则端口临时被占一次，用户下次打开就再也等不到自动启动
 
         string McpTokenPath { get { return Path.Combine(AppInfo.DataDir, "mcp-token.txt"); } }
         string McpOutDir { get { return Path.Combine(AppInfo.AppDir, "output", "mcp"); } }
@@ -199,7 +202,11 @@ namespace TelaStudio
             {
                 if (File.Exists(McpTokenPath)) tok = File.ReadAllText(McpTokenPath, Encoding.UTF8).Trim();
             }
-            catch { }
+            catch (Exception ex)
+            {
+                // 令牌文件在却读不出来（被占用/权限）：不能闷声换新令牌，agent 那边配好的旧令牌会突然失效
+                Log("MCP 令牌文件读不出来（" + ex.Message + "），已换新令牌；DSH / agent 那边要重新填一次。");
+            }
             if (tok.Length < 16)
             {
                 tok = NewToken();
@@ -251,8 +258,34 @@ namespace TelaStudio
 
         void ToggleMcp()
         {
+            if (mcpRollingBack) { StopMcp(); return; }   // 启动失败自己拨回去的，不是用户改主意
             if (chkMcpOn.Checked) StartMcp();
-            else StopMcp();
+            else
+            {
+                mcpKeepEnabledPref = false;   // 用户自己关掉：偏好就是关
+                StopMcp();
+            }
+        }
+
+        /// <summary>启动失败：把勾选框拨回去并说明原因。
+        /// 拨回去时不能顺手把「上次开着 MCP」存成关闭——关窗时还会再自动存一次设置，
+        /// 只挡住回滚那一下不够，所以另外用 mcpKeepEnabledPref 记住用户本来想开着。</summary>
+        void FailMcpStart(bool quiet, string reason, string title)
+        {
+            mcpKeepEnabledPref = true;
+            bool prev = suppressSettingsSave;
+            suppressSettingsSave = true;
+            mcpRollingBack = true;
+            try { if (chkMcpOn != null && chkMcpOn.Checked) chkMcpOn.Checked = false; }
+            finally { mcpRollingBack = false; suppressSettingsSave = prev; }
+            if (lblMcpState != null)
+            {
+                lblMcpState.ForeColor = Color.FromArgb(180, 40, 40);
+                lblMcpState.Text = "启动失败：" + reason;
+            }
+            Log("MCP 启动失败：" + reason);
+            // 启动时按上次设置自动开：只写日志，不弹窗挡在开机前面
+            if (!quiet) MessageBox.Show(this, reason, title);
         }
 
         void StartMcp()
@@ -262,21 +295,18 @@ namespace TelaStudio
             int port;
             if (!int.TryParse(txtMcpPort.Text.Trim(), out port) || port < 1024 || port > 65535)
             {
-                MessageBox.Show(this, "端口要填 1024~65535 之间的数字（建议 8766，避开引擎的 " + AppInfo.DefaultPort + "）", "提示");
-                chkMcpOn.Checked = false;
+                FailMcpStart(quiet, "端口要填 1024~65535 之间的数字（建议 8766，避开引擎的 " + AppInfo.DefaultPort + "）", "提示");
                 return;
             }
             if (port.ToString() == AppInfo.DefaultPort)
             {
-                MessageBox.Show(this, "这个端口是 tela 引擎自己的，换一个（建议 8766）。", "提示");
-                chkMcpOn.Checked = false;
+                FailMcpStart(quiet, "这个端口是 tela 引擎自己的，换一个（建议 8766）。", "提示");
                 return;
             }
             string tok = txtMcpToken.Text.Trim();
             if (tok.Length < 16)
             {
-                MessageBox.Show(this, "令牌太短，点「重新生成」换一个。", "提示");
-                chkMcpOn.Checked = false;
+                FailMcpStart(quiet, "令牌太短，点「重新生成」换一个。", "提示");
                 return;
             }
             try
@@ -288,18 +318,13 @@ namespace TelaStudio
                 lblMcpState.Text = "已启动：" + mcp.ListenUrl + "　（把地址和令牌填进 DSH / agent 的 MCP 配置；"
                     + "HTTP 头用 Authorization: Bearer <令牌> 或 x-api-key）";
                 Log("MCP 服务已启动：" + mcp.ListenUrl);
+                mcpKeepEnabledPref = false;   // 真的起来了，偏好就是「开」，不需要再额外记住
             }
             catch (Exception ex)
             {
                 string msg = mcp != null && !string.IsNullOrEmpty(mcp.LastError) ? mcp.LastError : ex.Message;
                 mcp = null;
-                chkMcpOn.Checked = false;
-                lblMcpState.ForeColor = Color.FromArgb(180, 40, 40);
-                lblMcpState.Text = "启动失败：" + msg;
-                Log("MCP 启动失败：" + msg);
-                if (quiet) return;
-                MessageBox.Show(this, "MCP 服务起不来：" + msg + "\r\n\r\n"
-                    + "常见原因：端口被占；或者当前账户没有 HTTP.sys 监听权限（换端口再试）。", "MCP 启动失败");
+                FailMcpStart(quiet, msg + "\r\n\r\n常见原因：端口被占；或者当前账户没有 HTTP.sys 监听权限（换端口再试）。", "MCP 启动失败");
             }
         }
 

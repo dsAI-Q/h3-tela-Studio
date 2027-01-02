@@ -437,6 +437,12 @@ namespace TelaStudio
                     Log("选择：" + why + "（" + asset + "）");
                     Log("下载 tela：" + url);
                     if (!Download(url, zip, 0)) return;
+                    string zipWhy;
+                    if (!VerifyTelaZip(zip, out zipWhy))
+                    {
+                        Log("下载到的包没通过校验，已拒绝安装（原来的 tela 目录没动）：" + zipWhy);
+                        return;
+                    }
                     Log("解压到 " + root);
                     // 先解压到临时目录、确认有 bin\tela.exe 再替换：解压失败/包不对时原来的 tela 目录不能被删掉
                     string telaDir = Path.Combine(root, "tela");
@@ -690,6 +696,43 @@ namespace TelaStudio
 
         // ---------------- 下载核心（断点续传） ----------------
 
+        /// <summary>解压前把包过一遍：读得开、里面有 bin\tela.exe、没有会写到目标目录外面的条目
+        /// （../ 或绝对路径）。任何一条不满足就拒绝安装，不解压——包不对时原来的 tela 目录必须原样留着。</summary>
+        internal static bool VerifyTelaZip(string zip, out string why)
+        {
+            why = "";
+            try
+            {
+                if (!File.Exists(zip)) { why = "压缩包不存在"; return false; }
+                bool hasExe = false;
+                using (System.IO.Compression.ZipArchive z = System.IO.Compression.ZipFile.OpenRead(zip))
+                {
+                    if (z.Entries.Count == 0) { why = "压缩包是空的"; return false; }
+                    foreach (System.IO.Compression.ZipArchiveEntry e in z.Entries)
+                    {
+                        string n = (e.FullName ?? "").Replace('\\', '/');
+                        if (n.StartsWith("/", StringComparison.Ordinal) || n.IndexOf(":/", StringComparison.Ordinal) >= 0)
+                        {
+                            why = "包里有绝对路径条目：" + e.FullName;
+                            return false;
+                        }
+                        foreach (string seg in n.Split('/'))
+                        {
+                            if (seg == "..") { why = "包里有会写到目录外的条目：" + e.FullName; return false; }
+                        }
+                        if (n.EndsWith("bin/tela.exe", StringComparison.OrdinalIgnoreCase) && e.Length > 0) hasExe = true;
+                    }
+                }
+                if (!hasExe) { why = "包里没有 bin\\tela.exe"; return false; }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                why = "压缩包读不出来（可能没下完整）：" + ex.Message;
+                return false;
+            }
+        }
+
         bool Download(string url, string path, long baseDone, long grandTotal = 0, long expectedSize = 0)
         {
             string dir = Path.GetDirectoryName(path);
@@ -772,6 +815,15 @@ namespace TelaStudio
                 throw new Exception("下载不完整：" + Path.GetFileName(path) + " 到 "
                     + (done / 1048576.0).ToString("0.0") + " / " + (expect / 1048576.0).ToString("0.0")
                     + " MB（已保留 " + Path.GetFileName(part) + "，再点一次会接着下）");
+            }
+            // 清单里写了大小就必须对得上：镜像返回错文件、HTML 错误页、被截断的包，
+            // 光看服务器给的 Content-Length 是发现不了的。不一致就拒绝改名安装（.part 留着方便排查）。
+            if (expectedSize > 0 && done != expectedSize)
+            {
+                throw new Exception("大小和清单对不上：" + Path.GetFileName(path) + " 实际 "
+                    + (done / 1048576.0).ToString("0.0") + " MB，清单 "
+                    + (expectedSize / 1048576.0).ToString("0.0")
+                    + " MB。已拒绝安装（保留 " + Path.GetFileName(part) + "）；清单可能过期，或下载被截断/替换。");
             }
             try { if (File.Exists(path)) File.Delete(path); } catch { }
             File.Move(part, path);

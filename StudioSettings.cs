@@ -55,6 +55,8 @@ namespace TelaStudio
             try
             {
                 savedSettings = SettingsStore.Load(SettingsStore.DefaultPath);
+                if (SettingsStore.LastLoadError.Length > 0)
+                    Log("设置文件读不出来（" + SettingsStore.LastLoadError + "），已按默认值启动；旧文件另存为 " + SettingsStore.LastBadFileBackup);
                 string tel = SetStr(savedSettings, "tela_exe", "");
                 if (tel.Length > 0 && File.Exists(tel)) txtTela.Text = tel;
                 string md = SetStr(savedSettings, "models_dir", "");
@@ -104,7 +106,7 @@ namespace TelaStudio
                 string lora = SetStr(savedSettings, "lora", "");
                 if (cboLora != null)
                 {
-                    if (lora.Length == 0) cboLora.SelectedIndex = 0;
+                    if (lora.Length == 0) cboLora.SelectedIndex = cboLora.Items.Count > 0 ? 0 : -1;
                     else if (!SelectByText(cboLora, lora)) Log("上次的 LoRA 不在本机：已回退「不挂 LoRA」");
                 }
                 object exObj;
@@ -136,21 +138,21 @@ namespace TelaStudio
                 if (cboTextEnc != null)
                 {
                     string te = SetStr(savedSettings, "text_encoder", "");
-                    if (te.Length == 0) cboTextEnc.SelectedIndex = 0;
+                    if (te.Length == 0) cboTextEnc.SelectedIndex = cboTextEnc.Items.Count > 0 ? 0 : -1;
                     else if (cboTextEnc.Items.Contains(te)) cboTextEnc.SelectedItem = te;
                     else Log("上次的文本编码器不在本机：已回退默认 32B");
                 }
                 if (cboPlatoKey != null)
                 {
                     string pk = SetStr(savedSettings, "plato_key", "");
-                    if (pk.Length == 0) cboPlatoKey.SelectedIndex = 0;
+                    if (pk.Length == 0) cboPlatoKey.SelectedIndex = cboPlatoKey.Items.Count > 0 ? 0 : -1;
                     else if (cboPlatoKey.Items.Contains(pk)) cboPlatoKey.SelectedItem = pk;
                     else Log("上次的 Plato Key 不在本机：已回退不使用");
                 }
                 if (cboRefMod != null)
                 {
                     string rm = SetStr(savedSettings, "refmod", "");
-                    if (rm.Length == 0) cboRefMod.SelectedIndex = 0;
+                    if (rm.Length == 0) cboRefMod.SelectedIndex = cboRefMod.Items.Count > 0 ? 0 : -1;
                     else if (!SelectByText(cboRefMod, rm)) Log("上次的 RefMod 不在本机：已回退不使用");
                 }
                 if (numRefModStrength != null && savedSettings.ContainsKey("refmod_strength"))
@@ -166,13 +168,13 @@ namespace TelaStudio
                 if (cboUpscaler != null)
                 {
                     string up = SetStr(savedSettings, "upscaler", "");
-                    if (up.Length == 0) cboUpscaler.SelectedIndex = 0;
-                    else if (!SelectByText(cboUpscaler, up)) cboUpscaler.SelectedIndex = 0;
+                    if (up.Length == 0) cboUpscaler.SelectedIndex = cboUpscaler.Items.Count > 0 ? 0 : -1;
+                    else if (!SelectByText(cboUpscaler, up)) cboUpscaler.SelectedIndex = cboUpscaler.Items.Count > 0 ? 0 : -1;
                 }
-                settingsLoaded = true;
+                // settingsLoaded 挪到 finally：前面任何一步抛异常都不能让设置从此不落盘
             }
             catch { }
-            finally { suppressSettingsSave = false; }
+            finally { settingsLoaded = true; suppressSettingsSave = false; }
         }
 
         void WireSettingsEvents()
@@ -252,7 +254,9 @@ namespace TelaStudio
                 d["upscaler"] = cboUpscaler != null && cboUpscaler.SelectedIndex > 0 && cboUpscaler.SelectedItem != null
                     ? cboUpscaler.SelectedItem.ToString() : "";
                 d["preview"] = chkPreview != null && chkPreview.Checked;
-                d["mcp_enabled"] = chkMcpOn != null && chkMcpOn.Checked;
+                // 开 MCP 失败时勾选框会被拨回去，但用户的意愿是「开」：按 mcpKeepEnabledPref 记住，
+                // 否则端口临时被占一次，关窗时就把偏好写成关闭，下次打开再也不会自动启动
+                d["mcp_enabled"] = chkMcpOn != null && (chkMcpOn.Checked || mcpKeepEnabledPref);
                 d["mcp_port"] = txtMcpPort == null ? "" : txtMcpPort.Text.Trim();
                 d["mcp_roots"] = txtMcpRoots == null ? "" : txtMcpRoots.Text;
                 string err;

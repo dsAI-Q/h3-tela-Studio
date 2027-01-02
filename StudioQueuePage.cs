@@ -270,6 +270,36 @@ namespace TelaStudio
             return path;
         }
 
+        /// <summary>队列里除第 skip 条以外，是否已有条目计划写这个路径。</summary>
+        bool IsQueuedOutputExcept(string path, int skip)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            for (int j = 0; j < jobQueue.Count; j++)
+            {
+                if (j == skip) continue;
+                if (string.Equals(jobQueue[j].OutputPath, path, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>复跑一条队列条目时的输出名：不能盖掉上一轮已经落盘的成片，
+        /// 也不能撞上队列里别的条目还没跑出来的路径。首次跑（文件还不存在）时原样返回。</summary>
+        string NextRerunPath(string path, int skip)
+        {
+            if (string.IsNullOrEmpty(path)) return path;
+            if (!File.Exists(path) && !IsQueuedOutputExcept(path, skip)) return path;
+            string dir = Path.GetDirectoryName(path);
+            if (string.IsNullOrEmpty(dir)) dir = ".";
+            string stem = Path.GetFileNameWithoutExtension(path);
+            string ext = Path.GetExtension(path);
+            for (int n = 2; n < 10000; n++)
+            {
+                string p = Path.Combine(dir, stem + "_" + n + ext);
+                if (!File.Exists(p) && !IsQueuedOutputExcept(p, skip)) return p;
+            }
+            return path;
+        }
+
         /// <summary>深拷贝一条任务：队列里的条目必须是快照，不能跟着界面/分镜对象一起变。</summary>
         internal static RenderJob CloneJob(RenderJob s)
         {
@@ -325,6 +355,16 @@ namespace TelaStudio
             d.Magi2Audio = s.Magi2Audio; d.Magi2Spark = s.Magi2Spark;
             d.Magi2Preview = s.Magi2Preview;
             d.Magi2VramGb = s.Magi2VramGb; d.Magi2RamGb = s.Magi2RamGb;
+            // 精修参数也要进快照：队列复跑时才知道这条要导出采样数据、要不要接着跑第二步
+            d.Magi2Refiner = s.Magi2Refiner;
+            d.Magi2RefinerScale = s.Magi2RefinerScale ?? "trained";
+            d.Magi2RefinerNoise = s.Magi2RefinerNoise;
+            d.Magi2RefinerDir = s.Magi2RefinerDir ?? "";
+            d.Magi2RefinerLoraDir = s.Magi2RefinerLoraDir ?? "";
+            d.Magi2RefinerPython = s.Magi2RefinerPython ?? "";
+            d.Magi2RefinerAuto = s.Magi2RefinerAuto;
+            d.Magi2RefineOnly = s.Magi2RefineOnly;
+            d.Magi2RefineSourceId = s.Magi2RefineSourceId ?? "";
             return d;
         }
 
@@ -473,13 +513,23 @@ namespace TelaStudio
                         Log("队列已停：还有 " + (jobQueue.Count - i) + " 条没跑");
                         break;
                     }
-                    RenderJob job = jobQueue[i];
+                    RenderJob queued = jobQueue[i];
                     ran++;
-                    Log("—— 队列 " + (i + 1) + "/" + jobQueue.Count + "：种子 " + job.Seed + " ——");
+                    Log("—— 队列 " + (i + 1) + "/" + jobQueue.Count + "：种子 " + queued.Seed + " ——");
                     cancelRequested = false;
                     warnedLowMem = false;
                     runStart = DateTime.Now;
                     lastJobOk = false;
+                    // 队列跑完不清空条目，可以再点一次「开始跑队列」。所以每次都深拷贝一份再跑：
+                    // ① RunWorker/RunMagi2Job 会往 job.Options 里追加（gpu_limit、swiglu_quant、
+                    //    step_cache、controlnet…），拿快照对象直接跑第二遍就会把这些参数重复下发；
+                    // ② 成片会盖掉上一轮同名的；③ RunId 不变会被生成记录当成「同一次任务」直接丢掉。
+                    RenderJob job = CloneJob(queued);
+                    job.RunId = Guid.NewGuid().ToString("N");
+                    string planned = job.OutputPath;
+                    job.OutputPath = NextRerunPath(planned, i);
+                    if (!string.Equals(planned, job.OutputPath, StringComparison.OrdinalIgnoreCase))
+                        Log("复跑保护：保留上一轮成片 " + Path.GetFileName(planned) + "，本次输出 " + Path.GetFileName(job.OutputPath));
                     try
                     {
                         // MAGI-2 是独立 tela render 命令行（0.6.3 多量化版）；其余走 H3 的 serve 流程。

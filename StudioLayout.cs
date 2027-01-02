@@ -12,6 +12,7 @@ namespace TelaStudio
         readonly Dictionary<Control, Font> designFonts = new Dictionary<Control, Font>();
         readonly Dictionary<Control, Size> designParent = new Dictionary<Control, Size>();
         readonly Dictionary<string, Font> fontCache = new Dictionary<string, Font>();
+        readonly Dictionary<string, Font> fitFontCache = new Dictionary<string, Font>();   // 「放不下就缩字号」用的小字号，也按 族|字号|样式 缓存，免得每次布局都新建
         const int BaseW = 1340, BaseH = 940;      // 设计稿尺寸（所有坐标按它写）
         const int PageW = 1010, PageH = 347;      // 页签里那块的设计尺寸
         System.Windows.Forms.Timer resizeTimer;
@@ -443,6 +444,14 @@ namespace TelaStudio
                 if (designFonts.TryGetValue(c, out f) && f != null)
                 {
                     Font want = ScaledFont(f, fs);
+                    // 小窗口/扁窗口下多行说明会被裁掉：框按 sx/sy 缩了，字号却只跟着 fs 走（还有 0.88 的下限）。
+                    // 对「设计上就占两行以上」的 Label 和 CheckBox 再量一次，放不下就单独降字号——
+                    // 只降字号、不撑高，免得把下面一行的控件压掉。
+                    if (((c is Label && r.Height >= 30) || c is CheckBox) && !string.IsNullOrEmpty(c.Text))
+                    {
+                        float k = FitTextScale(want, c.Text, w - (c is CheckBox ? 20 : 0), h);
+                        if (k < 0.999f) want = FitFont(want, k);
+                    }
                     // 只有字号真的变了才赋值：每次布局都换 Font 会触发重排，拖窗口会卡
                     Font cur = c.Font;
                     if (cur == null || cur.Size != want.Size || cur.Style != want.Style
@@ -619,6 +628,45 @@ namespace TelaStudio
             Font nf = new Font(baseFont.FontFamily, size, baseFont.Style);
             fontCache[key] = nf;
             return nf;
+        }
+
+        /// <summary>「放不下就缩字号」专用：ScaledFont 的缩放系数有 0.85 的下限（保证正常界面可读），
+        /// 这里要能再往下走到 0.70，所以单独做一份缓存。</summary>
+        Font FitFont(Font baseFont, float scale)
+        {
+            if (baseFont == null) return null;
+            if (scale < 0.70f) scale = 0.70f;
+            float size = (float)Math.Round(baseFont.Size * scale * 2) / 2f;
+            if (size < 6f) size = 6f;
+            string key = baseFont.FontFamily.Name + "|" + size + "|" + baseFont.Style;
+            Font cached;
+            if (fitFontCache.TryGetValue(key, out cached)) return cached;
+            Font nf = new Font(baseFont.FontFamily, size, baseFont.Style);
+            fitFontCache[key] = nf;
+            return nf;
+        }
+
+        /// <summary>文字放不进 w×h 时的字号系数（1 = 放得下，不用动）。逐档往下试，
+        /// 试到 0.70 还放不下就返回 0.70：宁可字小一点，也别把说明文字整行裁掉。</summary>
+        float FitTextScale(Font font, string text, int w, int h)
+        {
+            if (font == null || string.IsNullOrEmpty(text) || w < 40 || h < 12) return 1f;
+            try
+            {
+                TextFormatFlags flags = TextFormatFlags.WordBreak | TextFormatFlags.NoPadding;
+                Size need = TextRenderer.MeasureText(text, font, new Size(w, 4096), flags);
+                if (need.Width <= w && need.Height <= h) return 1f;
+                for (float k = 0.95f; k >= 0.70f; k -= 0.05f)
+                {
+                    using (Font f = new Font(font.FontFamily, font.Size * k, font.Style))
+                    {
+                        Size s = TextRenderer.MeasureText(text, f, new Size(w, 4096), flags);
+                        if (s.Width <= w && s.Height <= h) return k;
+                    }
+                }
+            }
+            catch { }
+            return 0.70f;
         }
 
         protected override void OnPaintBackground(PaintEventArgs e)

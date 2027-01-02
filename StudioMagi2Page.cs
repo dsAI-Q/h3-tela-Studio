@@ -29,12 +29,18 @@ namespace TelaStudio
         NumericUpDown numMagiSec, numMagiSteps, numMagiSeed, numMagiVram, numMagiRam;
         NumericUpDown numMagiW, numMagiH;      // 宽高：可直接改（16 的倍数），预设会回填这里
         CheckBox chkMagiAudio, chkMagiSpark, chkMagiPreview;
+        CheckBox chkMagiRefiner, chkMagiRefAuto;      // Refiner 二采开关 / 原片出来后自动精修
+        ComboBox cboMagiRefScale;                     // 训练尺寸 | 精确 2 倍
+        NumericUpDown numMagiRefNoise;                // 重绘强度 1..600
+        TextBox txtMagiRefDir, txtMagiRefLoraDir, txtMagiRefPython;
+        Button btnMagiRefineOnly;                    // 只精修上次原片（不重新生成）
+        Label lblMagiRefHint;
         Button btnMagiStart, btnMagiQueue;
         Label lblMagiHint;
         Process magiProc;
         bool magiSizeSync;                     // 预设回填宽高时，别被 ValueChanged 当成"用户手改"
         int magi2LastResIndex, magi2LastAspectIndex;   // 选「自定义…」取消时退回上一个预设
-        internal const int Magi2PageDesignH = 414;      // 比普通页 347 高：多了参考视频/音频两行
+        internal const int Magi2PageDesignH = 474;      // 比普通页 347 高：多了参考视频/音频两行
 
         // 分享版工作台的官方尺寸表：行 = 360p/480p/540p/720p，列 = 16:9 / 9:16 / 1:1。
         // 这些是原表里的 12 个值，原样保留；其它画幅按同一档的像素量换算，宽高取 16 的倍数。
@@ -135,7 +141,7 @@ namespace TelaStudio
         internal class Magi2Paths
         {
             public string Checkpoint = "", TextEncoder = "", Tokenizer = "", TurboVae = "";
-            public string WanVae = "", WanTmap = "", EarVae = "", AudioStats = "", LorasDir = "";
+            public string WanVae = "", WanTmap = "", EarVae = "", EarTmap = "", AudioStats = "", LorasDir = "";
             public string ModelKey = "", ModelLabel = "";   // 选中的主模型（diffusion_models 下的目录名/文件名）
             public string TextEncoderKey = "", TextEncoderLabel = "";
             public string Error = "";
@@ -556,7 +562,7 @@ namespace TelaStudio
 
             if (r.Audio)
             {
-                a.Add("--audio-vae"); a.Add(Magi2Q(p.EarVae));
+                a.Add("--audio-vae"); a.Add(Magi2Q(p.EarTmap.Length > 0 ? p.EarTmap : p.EarVae));
                 a.Add("--audio-latent-stats"); a.Add(Magi2Q(p.AudioStats));
             }
             if (r.Spark)
@@ -1031,10 +1037,109 @@ namespace TelaStudio
 
             lblMagiHint = new Label();
             lblMagiHint.Text = "MAGI-2 独立命令行；开始前停 H3 serve。成片写到 output\\magi2_日期_时间.mp4，自动进素材库和生成记录；「加入队列」按队列页的条数/种子+1。";
-            lblMagiHint.SetBounds(274, 377, 718, 26);
+            // 高度给 30：布局里「设计上占两行以上」的 Label 才会启用「放不下就缩字号」，1120×720 下不会被裁掉半行
+            lblMagiHint.SetBounds(274, 377, 718, 30);
             lblMagiHint.ForeColor = Color.Gray;
             tabMagi.Controls.Add(lblMagiHint);
 
+            // ---------------- Refiner 二采（第二步精修）----------------
+            // 只有勾上它，第一步才会让引擎顺带导出采样数据；不勾就是原来的纯生成流程。
+            chkMagiRefiner = new CheckBox();
+            chkMagiRefiner.Text = "启用 Refiner 二采";
+            chkMagiRefiner.SetBounds(12, 410, 132, 24);
+            chkMagiRefiner.Checked = false;
+            chkMagiRefiner.CheckedChanged += delegate { OnMagi2RefinerChanged(); };
+            tabMagi.Controls.Add(chkMagiRefiner);
+
+            // 标签宽度按最小窗口（1120×720：框缩到约 0.85、字号却卡在 0.88 下限）留足，否则「倍率」只剩「倍」
+            Label lrs = new Label(); lrs.Text = "倍率"; lrs.SetBounds(150, 412, 52, 20);
+            tabMagi.Controls.Add(lrs);
+            cboMagiRefScale = new ComboBox();
+            cboMagiRefScale.SetBounds(204, 409, 104, 24);
+            cboMagiRefScale.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboMagiRefScale.Items.AddRange(new object[] { "训练尺寸", "精确 2 倍" });
+            cboMagiRefScale.SelectedIndex = 0;
+            tabMagi.Controls.Add(cboMagiRefScale);
+
+            Label lrn = new Label(); lrn.Text = "重绘强度"; lrn.SetBounds(314, 412, 72, 20);
+            tabMagi.Controls.Add(lrn);
+            numMagiRefNoise = new NumericUpDown();
+            numMagiRefNoise.SetBounds(388, 409, 56, 24);
+            numMagiRefNoise.Minimum = 1; numMagiRefNoise.Maximum = 600; numMagiRefNoise.Value = 220;
+            tabMagi.Controls.Add(numMagiRefNoise);
+
+            chkMagiRefAuto = new CheckBox();
+            chkMagiRefAuto.Text = "原片出来后自动精修";
+            chkMagiRefAuto.SetBounds(452, 410, 148, 24);
+            chkMagiRefAuto.Checked = true;
+            tabMagi.Controls.Add(chkMagiRefAuto);
+
+            btnMagiRefineOnly = new Button();
+            btnMagiRefineOnly.Text = "只精修上次原片";
+            btnMagiRefineOnly.SetBounds(608, 407, 128, 26);
+            btnMagiRefineOnly.Click += delegate { StartMagi2RefineOnly(); };
+            tabMagi.Controls.Add(btnMagiRefineOnly);
+
+            lblMagiRefHint = new Label();
+            lblMagiRefHint.Text = "原片需 12.5 fps → 精修 25 fps";
+            lblMagiRefHint.SetBounds(744, 412, 262, 20);
+            lblMagiRefHint.ForeColor = Color.Gray;
+            lblMagiRefHint.AutoEllipsis = true;
+            tabMagi.Controls.Add(lblMagiRefHint);
+
+            // 标签宽度按最小窗口（1120×720，框缩 0.8、字号只缩到 0.88）留足，否则「一步 LoRA」「精修 Python」会被裁成半截
+            Label lrd = new Label(); lrd.Text = "精修模型"; lrd.SetBounds(12, 442, 64, 20);
+            tabMagi.Controls.Add(lrd);
+            txtMagiRefDir = new TextBox();
+            txtMagiRefDir.SetBounds(78, 439, 290, 24);
+            txtMagiRefDir.Text = FindMagi2RefinerDirDefault();
+            tabMagi.Controls.Add(txtMagiRefDir);
+            Button brd = new Button(); brd.Text = "选择…"; brd.SetBounds(372, 438, 58, 26);
+            brd.Click += delegate
+            {
+                using (FolderBrowserDialog d = new FolderBrowserDialog())
+                {
+                    d.Description = "选择放精修模型（INT8 或 BF16）的文件夹";
+                    if (Directory.Exists((txtMagiRefDir.Text ?? "").Trim())) d.SelectedPath = txtMagiRefDir.Text.Trim();
+                    if (d.ShowDialog(this) == DialogResult.OK) txtMagiRefDir.Text = d.SelectedPath;
+                }
+            };
+            tabMagi.Controls.Add(brd);
+
+            Label lrl = new Label(); lrl.Text = "一步 LoRA"; lrl.SetBounds(438, 442, 80, 20);
+            tabMagi.Controls.Add(lrl);
+            txtMagiRefLoraDir = new TextBox();
+            txtMagiRefLoraDir.SetBounds(520, 439, 164, 24);
+            tabMagi.Controls.Add(txtMagiRefLoraDir);
+            Button brl = new Button(); brl.Text = "选择…"; brl.SetBounds(688, 438, 58, 26);
+            brl.Click += delegate
+            {
+                using (FolderBrowserDialog d = new FolderBrowserDialog())
+                {
+                    d.Description = "选择放 Refiner 专用一步 LoRA 的文件夹（和模型放一起就留空）";
+                    if (Directory.Exists((txtMagiRefLoraDir.Text ?? "").Trim())) d.SelectedPath = txtMagiRefLoraDir.Text.Trim();
+                    if (d.ShowDialog(this) == DialogResult.OK) txtMagiRefLoraDir.Text = d.SelectedPath;
+                }
+            };
+            tabMagi.Controls.Add(brl);
+
+            Label lrp = new Label(); lrp.Text = "精修 Python"; lrp.SetBounds(754, 442, 90, 20);
+            tabMagi.Controls.Add(lrp);
+            txtMagiRefPython = new TextBox();
+            txtMagiRefPython.SetBounds(846, 439, 100, 24);
+            tabMagi.Controls.Add(txtMagiRefPython);
+            Button brp = new Button(); brp.Text = "选择…"; brp.SetBounds(950, 438, 56, 26);
+            brp.Click += delegate
+            {
+                using (OpenFileDialog d = new OpenFileDialog())
+                {
+                    d.Filter = "python.exe|python.exe|程序|*.exe";
+                    if (d.ShowDialog(this) == DialogResult.OK) txtMagiRefPython.Text = d.FileName;
+                }
+            };
+            tabMagi.Controls.Add(brp);
+
+            OnMagi2RefinerChanged();
             RefreshMagi2ImageList();
             UpdateMagi2AuxLabels();
         }
@@ -1234,19 +1339,33 @@ namespace TelaStudio
             catch { return ""; }
         }
 
-        /// <summary>多量化版 tela 读 Wan2.2_VAE.pth 需要工作台的 wan.tmap（tools/map_vae.py 用标准库生成，
-        /// 表里绑定了原 .pth 的路径/大小/时间）。原生 --video-vae 要传这张表的路径而不是 .pth 本身。</summary>
-        string EnsureMagi2WanTmap(Magi2Paths p, string exe)
+        /// <summary>tela.exe 所在目录的上一级（TELA-MAGI2-Refiner）下 cache\ear.tmap 的绝对路径。</summary>
+        internal static string Magi2EarTmapPath(string exe)
         {
             try
             {
-                if (p.WanVae.Length == 0) return "缺 Wan2.2_VAE.pth";
+                if (string.IsNullOrEmpty(exe)) return "";
+                string dir = Path.GetDirectoryName(exe);
+                if (string.IsNullOrEmpty(dir)) return "";
+                return Path.GetFullPath(Path.Combine(dir, "..", "cache", "ear.tmap"));
+            }
+            catch { return ""; }
+        }
+
+        /// <summary>跑工作台的 tools/map_vae.py（只用标准库）生成 {kind}.tmap 位置表。
+        /// 多量化版 tela 的 --video-vae / --audio-vae 要传这张表，原 .pth/.pyt 走 TELA_STUDIO_WAN / TELA_STUDIO_EAR。</summary>
+        string RunMagi2MapVae(string exe, string kind, string source, out string tmap)
+        {
+            tmap = "";
+            try
+            {
+                if (source.Length == 0) return "缺 " + (kind == "ear" ? "ear_vae.pyt" : "Wan2.2_VAE.pth");
                 string root2 = Path.GetDirectoryName(Path.GetDirectoryName(exe));
                 string script = Path.Combine(root2 ?? "", "tools", "map_vae.py");
                 if (!File.Exists(script)) return "找不到脚本：" + script;
                 string py = FindMagi2AudioPython();
                 if (py.Length == 0) return "找不到 Python 3（运行 tools\\map_vae.py 只用标准库；可设 TELA_STUDIO_PYTHON）";
-                string args = "-I -B " + Magi2Q(script) + " wan --wan-file " + Magi2Q(p.WanVae);
+                string args = "-I -B " + Magi2Q(script) + " " + kind + " --" + kind + "-file " + Magi2Q(source);
                 ProcessStartInfo si = new ProcessStartInfo(py, args);
                 si.UseShellExecute = false;
                 si.CreateNoWindow = true;
@@ -1263,12 +1382,30 @@ namespace TelaStudio
                     p2.WaitForExit();
                     if (p2.ExitCode != 0) return "map_vae.py 退出码 " + p2.ExitCode + "：" + (se + " " + so).Trim();
                 }
-                string tmap = Magi2WanTmapPath(exe);
-                if (tmap.Length == 0 || !File.Exists(tmap)) return "没生成 wan.tmap：" + tmap;
-                p.WanTmap = tmap;
+                string got = kind == "ear" ? Magi2EarTmapPath(exe) : Magi2WanTmapPath(exe);
+                if (got.Length == 0 || !File.Exists(got)) return "没生成 " + kind + ".tmap：" + got;
+                tmap = got;
                 return "";
             }
             catch (Exception ex) { return ex.Message; }
+        }
+
+        /// <summary>Wan 的 .pth 要先变成 wan.tmap；--video-vae 传 tmap。</summary>
+        string EnsureMagi2WanTmap(Magi2Paths p, string exe)
+        {
+            string tmap;
+            string err = RunMagi2MapVae(exe, "wan", p.WanVae ?? "", out tmap);
+            if (err.Length == 0) p.WanTmap = tmap;
+            return err;
+        }
+
+        /// <summary>EAR 的 .pyt 也要先变成 ear.tmap；--audio-vae 传 tmap，原 .pyt 走 TELA_STUDIO_EAR。</summary>
+        string EnsureMagi2EarTmap(Magi2Paths p, string exe)
+        {
+            string tmap;
+            string err = RunMagi2MapVae(exe, "ear", p.EarVae ?? "", out tmap);
+            if (err.Length == 0) p.EarTmap = tmap;
+            return err;
         }
 
         void OnMagi2ModeChanged()
@@ -1669,6 +1806,37 @@ namespace TelaStudio
             j.Magi2Video = video; j.Magi2AudioRef = audioRef;
             j.Magi2Fps = fps; j.Magi2Audio = chkMagiAudio.Checked; j.Magi2Spark = chkMagiSpark.Checked;
             j.Magi2Preview = chkMagiPreview.Checked;
+            j.Magi2Refiner = chkMagiRefiner != null && chkMagiRefiner.Checked;
+            j.Magi2RefinerScale = (cboMagiRefScale != null && cboMagiRefScale.SelectedIndex == 1) ? "2x" : "trained";
+            j.Magi2RefinerNoise = numMagiRefNoise != null ? (int)numMagiRefNoise.Value : 220;
+            j.Magi2RefinerDir = txtMagiRefDir == null ? "" : (txtMagiRefDir.Text ?? "").Trim();
+            j.Magi2RefinerLoraDir = txtMagiRefLoraDir == null ? "" : (txtMagiRefLoraDir.Text ?? "").Trim();
+            j.Magi2RefinerPython = txtMagiRefPython == null ? "" : (txtMagiRefPython.Text ?? "").Trim();
+            j.Magi2RefinerAuto = chkMagiRefAuto == null || chkMagiRefAuto.Checked;
+            if (j.Magi2Refiner && Math.Abs(fps - 12.5) > 0.001)
+            {
+                MessageBox.Show(this, "精修需要 12.5 fps 的原片（精修输出固定 25 fps）。\r\n\r\n把帧率改成 12.5 再生成。", "帧率不对");
+                return null;
+            }
+            if (j.Magi2Refiner && j.Magi2RefinerAuto)
+            {
+                // 精修权重在开跑前就核对：缺文件/大小不对现在就说，别等原片跑了二十多分钟到第二步才报
+                string rfModel, rfLora, rfPrec;
+                string rfIssue = Magi2ResolveRefinerFiles(j.Magi2RefinerDir, j.Magi2RefinerLoraDir,
+                    out rfModel, out rfLora, out rfPrec);
+                if (rfIssue.Length > 0)
+                {
+                    MessageBox.Show(this, "精修模型不完整：" + rfIssue
+                        + "\r\n\r\n改好路径再生成，或取消「原片出来后自动精修」先只出原片。", "Refiner 权重不完整");
+                    return null;
+                }
+                if (j.Magi2RefinerPython.Length > 0 && !File.Exists(j.Magi2RefinerPython))
+                {
+                    MessageBox.Show(this, "「精修 Python」填的文件不存在：" + j.Magi2RefinerPython
+                        + "\r\n\r\n改好路径或留空让它自动找。", "精修 Python 不存在");
+                    return null;
+                }
+            }
             j.Magi2VramGb = (double)numMagiVram.Value; j.Magi2RamGb = (double)numMagiRam.Value;
             if (cboMagiLora.SelectedIndex > 0 && cboMagiLora.SelectedItem != null && p.LorasDir.Length > 0)
                 j.Magi2Lora = Path.Combine(p.LorasDir, cboMagiLora.SelectedItem.ToString());
@@ -1754,11 +1922,15 @@ namespace TelaStudio
         void RunMagi2Job(RenderJob job)
         {
             if (job == null) return;
+            // 「只精修上次原片」的记录被重跑（历史「再来一次」/队列）时要回到第二步，
+            // 不能当普通生成按快照里的尺寸再跑一遍整段生成
+            if (job.Magi2RefineOnly) { RunMagi2RefineOnlyFromJob(job); return; }
             activeJob = job;
             activeJobStart = DateTime.Now;
             if (string.IsNullOrEmpty(job.RunId)) job.RunId = Guid.NewGuid().ToString("N");
             string promptFile = Path.Combine(Path.GetTempPath(), "tela-studio-magi2-" + Guid.NewGuid().ToString("N") + ".txt");
             string audioRefEncoded = "";
+            string refineId = "", refineDir = "";      // 精修：本次导出的采样数据编号/目录
             List<string> tail = new List<string>();
             bool previewOn = job.Magi2Preview;
             int previewStart = previewOn ? Magi2PreviewStartStep(job.Steps) : 0;
@@ -1829,6 +2001,14 @@ namespace TelaStudio
                     Log("MAGI-2：wan.tmap 就绪 " + p.WanTmap);
                     if (cancelRequested) { Finish(false, "已取消 MAGI-2 生成"); return; }
                 }
+                if (job.Magi2Audio && p.EarVae.Length > 0)
+                {
+                    Log("MAGI-2：准备音频 VAE 位置表（ear.tmap）…");
+                    string ee = EnsureMagi2EarTmap(p, exe);
+                    if (ee.Length > 0) { Finish(false, "MAGI-2 生成音频需要 ear.tmap：" + ee); return; }
+                    Log("MAGI-2：ear.tmap 就绪 " + p.EarTmap);
+                    if (cancelRequested) { Finish(false, "已取消 MAGI-2 生成"); return; }
+                }
 
                 Magi2Req r = Magi2ReqFromJob(job, promptFile);
                 r.AudioRef = audioRefEncoded;
@@ -1875,6 +2055,36 @@ namespace TelaStudio
                 else
                     Log("MAGI-2：动态预览关");
 
+                if (job.Magi2Refiner)
+                {
+                    if (Math.Abs(r.Fps - 12.5) > 0.001)
+                    {
+                        Finish(false, "MAGI-2 精修需要 12.5 fps 的原片（精修输出固定 25 fps）；把帧率改成 12.5 再跑。");
+                        return;
+                    }
+                    // 第二步要沿用原片的种子；界面填 -1（随机）时先在这里定一个具体值，两步共用
+                    if (r.Seed < 0)
+                    {
+                        r.Seed = new Random(Guid.NewGuid().GetHashCode()).Next(0, int.MaxValue);
+                        job.Seed = r.Seed;
+                        Log("MAGI-2 精修需要一个具体种子：随机种子已定为 " + r.Seed + "（第一步和第二步共用）");
+                    }
+                    refineId = Guid.NewGuid().ToString("N");
+                    refineDir = Magi2RefinerFolder(exe, refineId);
+                    if (refineDir.Length == 0) { Finish(false, "MAGI-2 精修：算不出采样数据缓存目录。"); return; }
+                    try
+                    {
+                        Directory.CreateDirectory(refineDir);
+                        if (File.Exists(Path.Combine(refineDir, "samples.safetensors")))
+                        {
+                            Finish(false, "MAGI-2 精修：缓存目录里已经有采样数据（" + refineDir + "），请重试。");
+                            return;
+                        }
+                    }
+                    catch (Exception ex) { Finish(false, "MAGI-2 精修：建缓存目录失败：" + ex.Message); return; }
+                    Log("MAGI-2 精修：第一步会顺带导出采样数据 → " + refineDir);
+                }
+
                 string args = BuildMagi2Args(r, p);
                 Log("MAGI-2：" + mode + " " + job.Width + "×" + job.Height + "　" + job.Frames + " 帧 / " + job.Steps + " 步 · " + r.Fps + "fps"
                     + (r.Audio ? " · 生成音频" : "") + (string.IsNullOrEmpty(r.Lora) ? "" : " · LoRA " + Path.GetFileName(r.Lora))
@@ -1888,12 +2098,23 @@ namespace TelaStudio
                 si.RedirectStandardOutput = true;
                 si.RedirectStandardError = true;
                 si.WorkingDirectory = Path.GetDirectoryName(exe);
-                if (p.WanTmap.Length > 0)
+                if (job.Magi2Refiner)
                 {
                     try
                     {
-                        si.EnvironmentVariables["TELA_STUDIO_WAN"] = p.WanVae;
-                        si.EnvironmentVariables["TELA_CACHE"] = Path.GetDirectoryName(p.WanTmap);
+                        // 引擎只在 studio 模式（TELA_STUDIO_PROGRESS=1）下导出采样数据，缺一个都不会写
+                        si.EnvironmentVariables["TELA_STUDIO_PROGRESS"] = "1";
+                        si.EnvironmentVariables[Magi2RefinerJobEnv] = refineId;
+                    }
+                    catch { }
+                }
+                if (p.WanTmap.Length > 0 || p.EarTmap.Length > 0)
+                {
+                    try
+                    {
+                        if (p.WanTmap.Length > 0) si.EnvironmentVariables["TELA_STUDIO_WAN"] = p.WanVae;
+                        if (p.EarTmap.Length > 0) si.EnvironmentVariables["TELA_STUDIO_EAR"] = p.EarVae;
+                        si.EnvironmentVariables["TELA_CACHE"] = Path.GetDirectoryName(p.WanTmap.Length > 0 ? p.WanTmap : p.EarTmap);
                     }
                     catch { }
                 }
@@ -1947,7 +2168,8 @@ namespace TelaStudio
                     lock (tail)
                     {
                         tail.Add(line.Length > 300 ? line.Substring(0, 300) : line);
-                        if (tail.Count > 8) tail.RemoveAt(0);
+                        // 留 20 行：引擎报错常常在最后几行才点明原因（例如权重格式被拒），8 行容易被进度行挤掉
+                        if (tail.Count > 20) tail.RemoveAt(0);
                     }
                     bool show = line.IndexOf("magi2", StringComparison.OrdinalIgnoreCase) >= 0
                         || line.IndexOf("error", StringComparison.OrdinalIgnoreCase) >= 0
@@ -1993,6 +2215,25 @@ namespace TelaStudio
                     onLine(s, e);
                 };
 
+                // 判定成功不能只看「文件在不在」：上一轮留下的旧文件、引擎中途崩掉留下的半截文件，
+                // 都会让 File.Exists 成立。所以开跑前先记下输出文件的旧状态，结束后要求
+                // 「退出码为 0 + 文件非空 + 确实是这次重写的」。
+                int magi2Exit = -1;
+                bool outExistedBefore = false;
+                long outLenBefore = 0;
+                DateTime outWriteBefore = DateTime.MinValue;
+                try
+                {
+                    if (File.Exists(job.OutputPath))
+                    {
+                        FileInfo fi0 = new FileInfo(job.OutputPath);
+                        outExistedBefore = true;
+                        outLenBefore = fi0.Length;
+                        outWriteBefore = fi0.LastWriteTimeUtc;
+                    }
+                }
+                catch { }
+
                 using (Process p2 = new Process())
                 {
                     p2.StartInfo = si;
@@ -2008,6 +2249,9 @@ namespace TelaStudio
                         Thread.Sleep(300);
                     }
                     try { p2.WaitForExit(3000); } catch { }
+                    // 补一次无参 WaitForExit：把异步收到的输出冲刷完，报错时才不会漏掉引擎的最后一行
+                    try { if (p2.HasExited) p2.WaitForExit(); } catch { }
+                    try { magi2Exit = p2.ExitCode; } catch { }   // 退出码要留到 using 块外判断，块里 p2 已释放
                     magiProc = null;
                 }
 
@@ -2016,15 +2260,84 @@ namespace TelaStudio
                     if (previewStart > 0) ClosePreviewWindow("已取消，预览停在最后一帧");
                     Finish(false, "已取消 MAGI-2 生成"); return;
                 }
-                if (!File.Exists(job.OutputPath))
+                bool outOk = false;
+                string outWhy = "";
+                string outNote = "";
+                try
+                {
+                    if (magi2Exit != 0)
+                    {
+                        outWhy = "引擎退出码 " + magi2Exit + "（0 才算正常退出）";
+                        if (File.Exists(job.OutputPath))
+                            outNote = "\r\n\r\n输出路径上有文件，但引擎是异常退出的，可能是半截成片，自己先打开看一眼：\r\n" + job.OutputPath;
+                    }
+                    else if (!File.Exists(job.OutputPath)) outWhy = "引擎正常退出，但没写出文件";
+                    else
+                    {
+                        FileInfo fi = new FileInfo(job.OutputPath);
+                        if (fi.Length <= 0) outWhy = "输出文件是 0 字节";
+                        else if (outExistedBefore && fi.LastWriteTimeUtc <= outWriteBefore && fi.Length == outLenBefore)
+                            outWhy = "输出路径上还是开跑前那个旧文件（引擎没重写）";
+                        else outOk = true;
+                    }
+                }
+                catch (Exception ex) { outWhy = "检查输出文件失败：" + ex.Message; }
+
+                if (!outOk)
                 {
                     string why = "";
                     lock (tail) if (tail.Count > 0) why = "\r\n\r\n引擎最后说：" + Environment.NewLine + string.Join(Environment.NewLine, tail.ToArray());
                     if (previewStart > 0) ClosePreviewWindow("任务失败，预览停在最后一帧");
-                    Finish(false, "MAGI-2 没出文件" + why);
+                    Finish(false, "MAGI-2 没出文件（" + outWhy + "）" + outNote + why);
                     return;
                 }
                 Log("MAGI-2 完成：" + job.OutputPath);
+                if (job.Magi2Refiner)
+                {
+                    string samples = Path.Combine(refineDir, "samples.safetensors");
+                    if (!File.Exists(samples) || new FileInfo(samples).Length < 128)
+                    {
+                        Finish(false, "MAGI-2 原片已出，但引擎没有导出精修用的采样数据。"
+                            + Environment.NewLine + Environment.NewLine
+                            + "要用 TELA-MAGI2-Refiner 包里带精修补丁的 tela.exe（当前：" + exe + "）。"
+                            + Environment.NewLine + "原片仍在：" + job.OutputPath);
+                        return;
+                    }
+                    Magi2RefineSource src = new Magi2RefineSource();
+                    src.Id = refineId; src.Output = job.OutputPath; src.Samples = samples;
+                    src.Width = job.Width; src.Height = job.Height; src.Seed = r.Seed;
+                    src.Audio = job.Magi2Audio; src.Model = job.Magi2Model ?? "";
+                    src.CreatedTicks = DateTime.Now.Ticks;
+                    string we = Magi2WriteRefineSource(refineDir, refineId, job.OutputPath, src.Width, src.Height,
+                        src.Seed, src.Audio, src.Model, new FileInfo(samples).Length, job.Frames, job.Steps);
+                    if (we.Length > 0)
+                    {
+                        // 没索引的采样数据谁也用不了（「只精修上次原片」只认带索引的目录），留着就是永久垃圾；
+                        // 这里不清空 refineDir，让 finally 把它整个删掉
+                        Log("MAGI-2 精修：写采样数据索引失败（" + we + "），这次之后不能用「只精修上次原片」，缓存已清掉。");
+                    }
+                    else refineDir = "";      // 索引写好了，finally 里别再当失败清理
+                    if (job.Magi2RefinerAuto)
+                    {
+                        string refined;
+                        string re = RunMagi2Refine(job, src, out refined);
+                        if (re.Length > 0)
+                        {
+                            if (previewStart > 0) ClosePreviewWindow("精修失败，原片已保留");
+                            Finish(false, "MAGI-2 原片已完成，但精修没成功：" + re
+                                + Environment.NewLine + Environment.NewLine + "原片仍在：" + job.OutputPath
+                                + Environment.NewLine + "采样数据也留着，可以用「只精修上次原片」再试。");
+                            return;
+                        }
+                        Log("MAGI-2 精修完成：" + refined);
+                        job.OutputPath = refined;   // 生成记录的「成片」要指精修版（原片仍留在目录里）
+                        if (!suppressFinish) try { Process.Start("explorer.exe", "/select,\"" + refined + "\""); } catch { }
+                        if (previewStart > 0) ClosePreviewWindow("完成，精修版已保存");
+                        Finish(true, "MAGI-2 完成（原片 + 精修版）→ " + refined);
+                        return;
+                    }
+                    Log("MAGI-2：采样数据已保留，之后可以用「只精修上次原片」单独跑第二步。");
+                }
                 if (!suppressFinish) try { Process.Start("explorer.exe", "/select,\"" + job.OutputPath + "\""); } catch { }
                 if (previewStart > 0) ClosePreviewWindow("完成，成片已保存");
                 Finish(true, "MAGI-2 完成 → " + job.OutputPath);
@@ -2034,6 +2347,19 @@ namespace TelaStudio
             {
                 try { if (File.Exists(promptFile)) File.Delete(promptFile); } catch { }
                 try { if (audioRefEncoded.Length > 0 && File.Exists(audioRefEncoded)) File.Delete(audioRefEncoded); } catch { }
+                // 精修缓存：成功并写好索引后 refineDir 已清空；没导出数据就整目录删掉，别留空壳
+                if (refineDir.Length > 0)
+                {
+                    try
+                    {
+                        string s1 = Path.Combine(refineDir, "samples.safetensors");
+                        if (File.Exists(s1)) File.Delete(s1);
+                        string s2 = Path.Combine(refineDir, Magi2RefinerSourceFile);
+                        if (File.Exists(s2)) File.Delete(s2);
+                        Directory.Delete(refineDir);
+                    }
+                    catch { }
+                }
                 if (object.ReferenceEquals(activeJob, job)) activeJob = null;
             }
         }
@@ -2094,6 +2420,27 @@ namespace TelaStudio
             chkMagiAudio.Checked = j.Magi2Audio;
             chkMagiSpark.Checked = j.Magi2Spark;
             chkMagiPreview.Checked = j.Magi2Preview;
+            if (chkMagiRefiner != null) chkMagiRefiner.Checked = j.Magi2Refiner;
+            if (cboMagiRefScale != null) cboMagiRefScale.SelectedIndex = j.Magi2RefinerScale == "2x" ? 1 : 0;
+            if (numMagiRefNoise != null)
+            {
+                // 和 HistoryStore.Normalize 一个口径：越界一律回默认，不夹到边界
+                decimal nv = (j.Magi2RefinerNoise < 1 || j.Magi2RefinerNoise > 600) ? 220 : j.Magi2RefinerNoise;
+                if (nv < numMagiRefNoise.Minimum) nv = numMagiRefNoise.Minimum;
+                if (nv > numMagiRefNoise.Maximum) nv = numMagiRefNoise.Maximum;
+                numMagiRefNoise.Value = nv;
+            }
+            if (txtMagiRefDir != null) txtMagiRefDir.Text = j.Magi2RefinerDir ?? "";
+            if (txtMagiRefLoraDir != null) txtMagiRefLoraDir.Text = j.Magi2RefinerLoraDir ?? "";
+            if (txtMagiRefPython != null) txtMagiRefPython.Text = j.Magi2RefinerPython ?? "";
+            if (chkMagiRefAuto != null) chkMagiRefAuto.Checked = j.Magi2RefinerAuto;
+            if (j.Magi2RefineOnly)
+            {
+                // 这条记录是「只精修上次原片」的产物（成片是精修版）。复用参数时按「原片 + 自动精修」填回去，
+                // 用户点「开始生成」得到的才是同样的东西
+                if (chkMagiRefAuto != null) chkMagiRefAuto.Checked = true;
+                Log("这条记录是「只精修上次原片」的结果：已按原片参数填回，并勾上「原片出来后自动精修」。");
+            }
             string want = Path.GetFileName(j.Magi2Lora ?? "");
             int sel = 0;
             for (int i = 1; i < cboMagiLora.Items.Count; i++)
@@ -2147,6 +2494,252 @@ namespace TelaStudio
         public void SetMagi2TextEncoderForTest(string key)
         {
             RefreshMagi2TextEncoders(key);
+        }
+
+        // ---------------- Refiner 二采：开关联动 / 单独重跑第二步 ----------------
+
+        /// <summary>精修权重的默认目录：和 TELA-MAGI2-Refiner 并排的 magi2-Tela\Refiner。</summary>
+        static string FindMagi2RefinerDirDefault()
+        {
+            try
+            {
+                string baseDir = AppInfo.AppDir.TrimEnd('\\', '/');
+                string parent = Path.GetDirectoryName(baseDir);
+                string[] cands = new string[] {
+                    Path.Combine(parent ?? "", "magi2-Tela", "Refiner"),
+                    Path.Combine(baseDir, "magi2-Tela", "Refiner")
+                };
+                foreach (string c in cands) if (Directory.Exists(c)) return c;
+            }
+            catch { }
+            return "";
+        }
+
+        /// <summary>勾上精修后原片只能是 12.5 fps；参数控件跟着开关置灰，免得以为改了没用。</summary>
+        void OnMagi2RefinerChanged()
+        {
+            if (chkMagiRefiner == null) return;
+            bool on = chkMagiRefiner.Checked;
+            if (on && cboMagiFps != null && cboMagiFps.SelectedIndex != 0)
+            {
+                cboMagiFps.SelectedIndex = 0;
+                Log("MAGI-2 精修：原片必须是 12.5 fps（精修输出固定 25 fps），帧率已改回 12.5");
+            }
+            if (cboMagiRefScale != null) cboMagiRefScale.Enabled = on;
+            if (numMagiRefNoise != null) numMagiRefNoise.Enabled = on;
+            if (chkMagiRefAuto != null) chkMagiRefAuto.Enabled = on;
+        }
+
+        /// <summary>只跑第二步：用最近一条还留着采样数据的原片，按当前界面上的精修参数重新精修。</summary>
+        void StartMagi2RefineOnly()
+        {
+            if (worker != null && worker.IsAlive) { Log("已有任务在跑"); return; }
+            string exe = (txtMagiExe.Text ?? "").Trim();
+            if (exe.Length == 0 || !File.Exists(exe))
+            {
+                MessageBox.Show(this, "先选择 MAGI-2 引擎 tela.exe", "提示");
+                return;
+            }
+            List<Magi2RefineSource> srcs = Magi2ListRefineSources(exe);
+            if (srcs.Count == 0)
+            {
+                MessageBox.Show(this,
+                    "没有找到带采样数据的原片。\r\n\r\n先勾「启用 Refiner 二采」生成一段 12.5 fps 的原片，引擎才会顺带导出精修要用的数据。",
+                    "没有可精修的原片");
+                return;
+            }
+            Magi2RefineSource src = srcs[0];
+            RenderJob job = BuildMagi2RefineJobFromUi(src);
+            if (job == null) return;
+            if (serve != null && serve.IsRunning)
+            {
+                Log("精修要占显存，先停掉常驻 tela serve；下次 H3 出片会自动重启。");
+                try { serve.Stop(); } catch { }
+                Thread.Sleep(400);
+            }
+            cancelRequested = false;
+            runStart = DateTime.Now;
+            warnedLowMem = false;
+            lastJobOk = false;
+            suppressFinish = false;
+            BeginRunLog();
+            btnStart.Enabled = false;
+            btnMagiStart.Enabled = false;
+            btnCancel.Enabled = true;
+            bar.Style = ProgressBarStyle.Marquee;
+            bar.Value = 0;
+            bar.MarqueeAnimationSpeed = 30;
+            lblStatus.Text = "MAGI-2 精修中…";
+            worker = new Thread(delegate() { RunMagi2RefineOnly(job, src); });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
+        /// <summary>只精修时的参数快照：不需要提示词，但要记精修参数和原片信息，进生成记录。
+        /// 原片信息必须来自采样数据索引（src），否则详情页会显示默认尺寸/种子，
+        /// 「复用参数」「再来一次」也会按默认尺寸去跑一段全新的生成。</summary>
+        RenderJob BuildMagi2RefineJobFromUi(Magi2RefineSource src)
+        {
+            RenderJob j = new RenderJob();
+            j.Mode = "magi2";
+            j.Prompt = (txtMagiPrompt.Text ?? "").Trim();
+            j.Magi2Root = (txtMagiRoot.Text ?? "").Trim();
+            j.Magi2Exe = (txtMagiExe.Text ?? "").Trim();
+            j.Magi2Model = SelectedMagi2ModelKey();
+            j.Magi2TextEncoder = SelectedMagi2TextEncoderKey();
+            j.Magi2Mode = "t2v";
+            j.Magi2Fps = 12.5;
+            if (src != null)
+            {
+                j.Width = src.Width; j.Height = src.Height; j.Seed = src.Seed;
+                j.Magi2Audio = src.Audio;
+                if (src.Frames > 0) j.Frames = src.Frames;
+                if (src.Steps > 0) j.Steps = src.Steps;
+                j.Magi2RefineSourceId = src.Id;
+            }
+            else j.Magi2Audio = chkMagiAudio.Checked;
+            j.Magi2Refiner = true;
+            j.Magi2RefinerScale = cboMagiRefScale.SelectedIndex == 1 ? "2x" : "trained";
+            j.Magi2RefinerNoise = (int)numMagiRefNoise.Value;
+            j.Magi2RefinerDir = (txtMagiRefDir.Text ?? "").Trim();
+            j.Magi2RefinerLoraDir = (txtMagiRefLoraDir.Text ?? "").Trim();
+            j.Magi2RefinerPython = (txtMagiRefPython.Text ?? "").Trim();
+            j.Magi2RefinerAuto = false;
+            j.Magi2RefineOnly = true;      // 这条记录是「只精修」的产物，重跑时回到第二步
+            j.RunId = Guid.NewGuid().ToString("N");
+            return j;
+        }
+
+        void RunMagi2RefineOnly(RenderJob job, Magi2RefineSource src)
+        {
+            activeJob = job;
+            activeJobStart = DateTime.Now;
+            try
+            {
+                ResetPreview("精修不产生动态预览");
+                string refined;
+                string err = RunMagi2Refine(job, src, out refined);
+                if (err.Length > 0) { Finish(false, "MAGI-2 精修失败：" + err); return; }
+                job.OutputPath = refined;
+                Log("MAGI-2 精修完成：" + refined);
+                if (!suppressFinish) try { Process.Start("explorer.exe", "/select,\"" + refined + "\""); } catch { }
+                Finish(true, "MAGI-2 精修完成 → " + refined);
+            }
+            catch (Exception ex) { Finish(false, "MAGI-2 精修失败：" + ex.Message); }
+            finally { if (object.ReferenceEquals(activeJob, job)) activeJob = null; }
+        }
+
+        /// <summary>重跑一条「只精修」记录：按记录里的精修编号找回采样数据再跑第二步；
+        /// 找不到就明确报错，不悄悄换成最近一条别的原片。</summary>
+        void RunMagi2RefineOnlyFromJob(RenderJob job)
+        {
+            string exe = (job.Magi2Exe ?? "").Trim();
+            if (exe.Length == 0 || !File.Exists(exe)) { Finish(false, "MAGI-2 精修：找不到引擎 tela.exe：" + exe); return; }
+            string want = (job.Magi2RefineSourceId ?? "").Trim();
+            Magi2RefineSource pick = null;
+            if (want.Length > 0)
+                foreach (Magi2RefineSource s in Magi2ListRefineSources(exe))
+                    if (s.Id == want) { pick = s; break; }
+            if (pick == null)
+            {
+                Finish(false, "MAGI-2 精修：这条记录用的采样数据已经不在了（" + (want.Length > 0 ? want : "记录里没带编号") + "）。"
+                    + Environment.NewLine + Environment.NewLine
+                    + "可以点「复用参数」把原片参数填回界面，重新生成一段原片再精修。");
+                return;
+            }
+            RunMagi2RefineOnly(job, pick);
+        }
+
+        /// <summary>开发/截图用：把精修开关和参数摆到界面上。</summary>
+        public void SetMagi2RefinerForTest(bool on, string scale, int noise, string dir, string loraDir, string python)
+        {
+            if (chkMagiRefiner == null) return;
+            chkMagiRefiner.Checked = on;
+            if (cboMagiRefScale != null && scale != null) cboMagiRefScale.SelectedIndex = scale == "2x" ? 1 : 0;
+            if (numMagiRefNoise != null && noise >= 1 && noise <= 600) numMagiRefNoise.Value = noise;
+            if (txtMagiRefDir != null && dir != null) txtMagiRefDir.Text = dir;
+            if (txtMagiRefLoraDir != null && loraDir != null) txtMagiRefLoraDir.Text = loraDir;
+            if (txtMagiRefPython != null && python != null) txtMagiRefPython.Text = python;
+        }
+
+        /// <summary>开发自检：列出当前引擎目录下还能精修的原片。</summary>
+        public string DiagMagi2RefineSources()
+        {
+            string exe = (txtMagiExe.Text ?? "").Trim();
+            List<Magi2RefineSource> srcs = Magi2ListRefineSources(exe);
+            StringBuilder sb = new StringBuilder();
+            sb.Append("count=").Append(srcs.Count);
+            for (int i = 0; i < srcs.Count && i < 5; i++)
+                sb.Append("|").Append(Path.GetFileName(srcs[i].Output)).Append("@")
+                  .Append(srcs[i].Width).Append("x").Append(srcs[i].Height).Append(" seed=").Append(srcs[i].Seed);
+            return sb.ToString();
+        }
+
+        /// <summary>开发/截图用：指定 MAGI-2 模型目录和引擎（.next 构建放在 build 目录，默认探测不到）。</summary>
+        public void SetMagi2PathsForTest(string root, string exe)
+        {
+            if (!string.IsNullOrEmpty(root))
+            {
+                txtMagiRoot.Text = root;
+                RefreshMagi2Models(); RefreshMagi2TextEncoders(); RefreshMagi2Loras();
+            }
+            if (!string.IsNullOrEmpty(exe)) txtMagiExe.Text = exe;
+        }
+
+        /// <summary>开发用：把一次真实生成要用的参数摆到界面上（走的就是用户点「开始生成」那条路）。</summary>
+        public void SetMagi2RunParamsForTest(string prompt, string size, string steps, string seed, string sec,
+            bool refiner, string scale, string noise, string dir, string loraDir, string python, bool auto)
+        {
+            if (!string.IsNullOrEmpty(prompt)) txtMagiPrompt.Text = prompt;
+            if (!string.IsNullOrEmpty(size))
+            {
+                string[] ab = size.ToLower().Split('x');
+                int w, h;
+                if (ab.Length == 2 && int.TryParse(ab[0], out w) && int.TryParse(ab[1], out h))
+                    SetMagi2CustomSizeForTest(w, h);
+            }
+            int v;
+            if (int.TryParse(steps, out v) && v >= 1 && v <= 64) numMagiSteps.Value = v;
+            decimal sd;
+            if (decimal.TryParse(seed, out sd)) numMagiSeed.Value = sd;
+            if (int.TryParse(sec, out v) && v >= 1 && v <= 30) numMagiSec.Value = v;
+            cboMagiMode.SelectedIndex = 0;
+            cboMagiFps.SelectedIndex = 0;
+            chkMagiAudio.Checked = false;
+            chkMagiSpark.Checked = false;
+            chkMagiPreview.Checked = false;
+            magi2Images.Clear(); RefreshMagi2ImageList();
+            txtMagiVideo.Text = ""; txtMagiAudioRef.Text = "";
+            int nz = 220;
+            int.TryParse(noise, out nz);
+            SetMagi2RefinerForTest(refiner, scale, nz, dir, loraDir, python);
+            if (chkMagiRefAuto != null) chkMagiRefAuto.Checked = auto;
+        }
+
+        public void StartMagi2ForTest() { StartMagi2(); }
+
+        /// <summary>开发用：等价于点「只精修上次原片」。</summary>
+        public void StartMagi2RefineOnlyForTest() { StartMagi2RefineOnly(); }
+
+        /// <summary>开发用：开跑前先探一遍，避免自动化测试被参数校验的弹窗卡住。</summary>
+        public string DiagMagi2Preflight()
+        {
+            string exe = (txtMagiExe.Text ?? "").Trim();
+            if (exe.Length == 0 || !File.Exists(exe)) return "exe_missing=" + exe;
+            Magi2Paths p = ResolveMagi2Paths((txtMagiRoot.Text ?? "").Trim(), SelectedMagi2ModelKey(), SelectedMagi2TextEncoderKey());
+            if (p.Error.Length > 0) return "paths_error=" + p.Error;
+            if ((txtMagiPrompt.Text ?? "").Trim().Length == 0) return "prompt_empty";
+            return "ok|model=" + p.ModelKey + "|te=" + p.TextEncoderKey + "|turbo=" + (p.TurboVae.Length > 0);
+        }
+
+        /// <summary>开发用：跑完把状态栏结论和可精修原片列表打出来。</summary>
+        public string DiagMagi2RunResult()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("status=" + (lblStatus.Text ?? ""));
+            sb.AppendLine("lastJobOk=" + lastJobOk);
+            sb.AppendLine("sources=" + DiagMagi2RefineSources());
+            return sb.ToString();
         }
     }
 }

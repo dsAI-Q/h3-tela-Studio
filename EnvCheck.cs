@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Management;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace TelaStudio
@@ -1224,6 +1225,111 @@ namespace TelaStudio
             }
         }
 
+        // ---------------- 数字签名校验 ----------------
+        // 下载来的 exe 要用 runas 提权跑之前必须过这一关：只校验「下完了」不够，
+        // 被截断/被替换的包同样能跑起来，只是跑的不是微软的安装程序。
+
+        static readonly Guid WINTRUST_ACTION_GENERIC_VERIFY_V2 = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct WINTRUST_FILE_INFO
+        {
+            public int cbStruct;
+            [MarshalAs(UnmanagedType.LPTStr)] public string pcwszFilePath;
+            public IntPtr hFile;
+            public IntPtr pgKnownSubject;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct WINTRUST_DATA
+        {
+            public int cbStruct;
+            public IntPtr pPolicyCallbackData;
+            public IntPtr pSIPClientData;
+            public int dwUIChoice;
+            public int fdwRevocationChecks;
+            public int dwUnionChoice;
+            public IntPtr pFile;
+            public int dwStateAction;
+            public IntPtr hWVTStateData;
+            public IntPtr pwszURLReference;
+            public int dwProvFlags;
+            public int dwUIContext;
+            public IntPtr pSignatureSettings;
+        }
+
+        [DllImport("wintrust.dll", CharSet = CharSet.Unicode)]
+        static extern int WinVerifyTrust(IntPtr hwnd, [MarshalAs(UnmanagedType.LPStruct)] Guid pgActionID, ref WINTRUST_DATA pWVTData);
+
+        /// <summary>校验 exe 的 Authenticode 签名：签名必须有效，且签发者名称里要含 expectSigner。
+        /// 不联网（不查吊销、不取时间戳），断网环境下也能给出确定结论。</summary>
+        public static bool VerifySignedBy(string path, string expectSigner, out string why)
+        {
+            why = "";
+            IntPtr fileInfoPtr = IntPtr.Zero;
+            try
+            {
+                if (string.IsNullOrEmpty(path) || !File.Exists(path)) { why = "文件不存在"; return false; }
+
+                WINTRUST_FILE_INFO fi = new WINTRUST_FILE_INFO();
+                fi.cbStruct = Marshal.SizeOf(typeof(WINTRUST_FILE_INFO));
+                fi.pcwszFilePath = path;
+                fi.hFile = IntPtr.Zero;
+                fi.pgKnownSubject = IntPtr.Zero;
+                fileInfoPtr = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WINTRUST_FILE_INFO)));
+                Marshal.StructureToPtr(fi, fileInfoPtr, false);
+
+                WINTRUST_DATA wd = new WINTRUST_DATA();
+                wd.cbStruct = Marshal.SizeOf(typeof(WINTRUST_DATA));
+                wd.pPolicyCallbackData = IntPtr.Zero;
+                wd.pSIPClientData = IntPtr.Zero;
+                wd.dwUIChoice = 2;            // WTD_UI_NONE：不弹窗
+                wd.fdwRevocationChecks = 0;   // WTD_REVOKE_NONE：不联网查吊销
+                wd.dwUnionChoice = 1;         // WTD_CHOICE_FILE
+                wd.pFile = fileInfoPtr;
+                wd.dwStateAction = 1;         // WTD_STATEACTION_VERIFY
+                wd.hWVTStateData = IntPtr.Zero;
+                wd.pwszURLReference = IntPtr.Zero;
+                wd.dwProvFlags = 0x00001000;  // WTD_CACHE_ONLY_URL_RETRIEVAL：只用手头缓存的证书
+                wd.dwUIContext = 0;
+                wd.pSignatureSettings = IntPtr.Zero;
+
+                Guid action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+                int rc = WinVerifyTrust(IntPtr.Zero, action, ref wd);
+                wd.dwStateAction = 2;         // WTD_STATEACTION_CLOSE：必须关掉，否则 wintrust 一直占着句柄
+                WinVerifyTrust(IntPtr.Zero, action, ref wd);
+
+                if (rc != 0)
+                {
+                    string hint = rc == unchecked((int)0x800B0100) ? "，文件没有数字签名"
+                        : rc == unchecked((int)0x800B0101) ? "，文件被改过（摘要对不上）"
+                        : rc == unchecked((int)0x800B0109) ? "，证书链不可信" : "";
+                    why = "签名校验没通过（0x" + rc.ToString("X8") + hint + "）";
+                    return false;
+                }
+
+                if (!string.IsNullOrEmpty(expectSigner))
+                {
+                    string subj = "";
+                    try
+                    {
+                        System.Security.Cryptography.X509Certificates.X509Certificate cert =
+                            System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(path);
+                        if (cert != null) subj = cert.Subject ?? "";
+                    }
+                    catch { }
+                    if (subj.IndexOf(expectSigner, StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        why = "签名有效，但签发者不是 " + expectSigner + "（实际：" + subj + "）";
+                        return false;
+                    }
+                }
+                return true;
+            }
+            catch (Exception ex) { why = "签名校验出错：" + ex.Message; return false; }
+            finally { if (fileInfoPtr != IntPtr.Zero) Marshal.FreeHGlobal(fileInfoPtr); }
+        }
+
         // ---------------- VC++ 运行库 ----------------
 
         /// <summary>下载并静默安装 VC++ 2015-2022 x64（会弹 UAC）。返回 true=装好了。</summary>
@@ -1241,6 +1347,16 @@ namespace TelaStudio
                     log("下载 VC++ 运行库（约 25 MB）：" + VcRedistUrl);
                     HttpDownload(VcRedistUrl, exe, null);
                 }
+
+                // 提权执行之前先验签名：没签名 / 摘要对不上 / 不是微软签的，一律拒绝运行
+                string sigWhy;
+                if (!VerifySignedBy(exe, "Microsoft", out sigWhy))
+                {
+                    log("下载到的 VC++ 安装包没通过签名校验，已拒绝运行（不会弹 UAC）：" + sigWhy);
+                    log("可以删掉 " + exe + " 后重试；或自己到微软官网下载安装 VC++ 2015-2022 x64。");
+                    return false;
+                }
+                log("签名校验通过（Microsoft）");
 
                 log("开始安装（会弹一个 UAC 授权框，点「是」）…");
                 ProcessStartInfo si = new ProcessStartInfo(exe, "/install /quiet /norestart");

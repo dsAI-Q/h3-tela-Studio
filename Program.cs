@@ -196,6 +196,77 @@ namespace TelaStudio
                 Console.WriteLine(form.DiagMagi2AudioEncode(diagMagi2Audio));
                 return;
             }
+            // 开发用：真的从界面走一次 MAGI-2（可带 Refiner 二采），跑完把结论写文件并退出。
+            // 先做一遍预检：参数不对就直接写结果退出，别让校验弹窗把无人值守的测试卡住。
+            string magi2Run = Arg(args, "--magi2-run-test", "");
+            if (magi2Run.Length > 0)
+            {
+                if (!AttachConsole(-1)) AllocConsole();
+                FixConsoleEncoding();
+                string m2out = Arg(args, "--magi2-out", "");
+                form.Show();
+                System.Windows.Forms.Application.DoEvents();
+                System.Threading.Thread.Sleep(600);
+                form.ShowTab("magi2");
+                System.Windows.Forms.Application.DoEvents();
+                System.Threading.Thread.Sleep(400);
+                // 参数必须在 Show 之后再摆：窗体 Load 时会 ApplySession() 把上次填的东西套回来，
+                // 先摆的话提示词会被清空，开跑时弹出「先写 MAGI-2 的提示词」把无人值守测试卡死。
+                // 预检也放到后面，检的才是真正要跑的那份界面状态。
+                form.SetMagi2PathsForTest(Arg(args, "--magi2-root", ""), Arg(args, "--magi2-exe", ""));
+                form.SetMagi2RunParamsForTest(magi2Run, Arg(args, "--magi2-size", ""),
+                    Arg(args, "--magi2-steps", "6"), Arg(args, "--magi2-seed", "-1"),
+                    Arg(args, "--magi2-sec", "1"), Arg(args, "--magi2-refiner", "0") == "1",
+                    Arg(args, "--magi2-ref-scale", "trained"), Arg(args, "--magi2-ref-noise", "220"),
+                    Arg(args, "--magi2-ref-dir", ""), Arg(args, "--magi2-ref-lora", ""),
+                    Arg(args, "--magi2-ref-python", ""), Arg(args, "--magi2-ref-auto", "1") == "1");
+                string m2pre = form.DiagMagi2Preflight();
+                if (!m2pre.StartsWith("ok", StringComparison.Ordinal))
+                {
+                    string bad = "preflight=" + m2pre;
+                    if (m2out.Length > 0) { try { System.IO.File.WriteAllText(m2out, bad, new System.Text.UTF8Encoding(false)); } catch { } }
+                    Console.WriteLine(bad);
+                    Console.Out.Flush();
+                    return;
+                }
+                form.StartMagi2ForTest();
+                bool m2done = form.WaitForWorkerForTest(3600000);
+                string m2res = "done=" + m2done + Environment.NewLine + form.DiagMagi2RunResult();
+                if (m2out.Length > 0) { try { System.IO.File.WriteAllText(m2out, m2res, new System.Text.UTF8Encoding(false)); } catch { } }
+                Console.WriteLine(m2res);
+                Console.Out.Flush();
+                form.Close();
+                return;
+            }
+            // 开发用：只跑第二步（等价于点「只精修上次原片」），跑完把结论写文件并退出。
+            // 参数同样要在 Show 之后再摆：窗体 Load 时 ApplySession 会把上次填的东西套回来。
+            string magi2RefOnly = Arg(args, "--magi2-refine-only-test", "");
+            if (magi2RefOnly.Length > 0)
+            {
+                if (!AttachConsole(-1)) AllocConsole();
+                FixConsoleEncoding();
+                string ro = Arg(args, "--magi2-out", "");
+                form.Show();
+                System.Windows.Forms.Application.DoEvents();
+                System.Threading.Thread.Sleep(600);
+                form.ShowTab("magi2");
+                System.Windows.Forms.Application.DoEvents();
+                System.Threading.Thread.Sleep(400);
+                form.SetMagi2PathsForTest(Arg(args, "--magi2-root", ""), Arg(args, "--magi2-exe", ""));
+                int rnoise = 220;
+                int.TryParse(Arg(args, "--magi2-ref-noise", "220"), out rnoise);
+                form.SetMagi2RefinerForTest(true, Arg(args, "--magi2-ref-scale", "trained"), rnoise,
+                    Arg(args, "--magi2-ref-dir", ""), Arg(args, "--magi2-ref-lora", ""),
+                    Arg(args, "--magi2-ref-python", ""));
+                form.StartMagi2RefineOnlyForTest();
+                bool rdone = form.WaitForWorkerForTest(3600000);
+                string rres = "done=" + rdone + Environment.NewLine + form.DiagMagi2RunResult();
+                if (ro.Length > 0) { try { System.IO.File.WriteAllText(ro, rres, new System.Text.UTF8Encoding(false)); } catch { } }
+                Console.WriteLine(rres);
+                Console.Out.Flush();
+                form.Close();
+                return;
+            }
             // 开发用：把一个文件导入素材库（不建窗口，方便脚本核对）
             string importAsset = Arg(args, "--import-asset", "");
             if (importAsset.Length > 0)
@@ -359,6 +430,20 @@ namespace TelaStudio
                     if (mvid.Length > 0) form.SetMagi2VideoPath(mvid);
                     string maud = Arg(args, "--magi2-audio-ref", "");
                     if (maud.Length > 0) form.SetMagi2AudioRefPath(maud);
+                    // 开发用：指定 MAGI-2 模型目录/引擎（.next 放在 build 目录时默认探测不到）
+                    string mroot2 = Arg(args, "--magi2-root", "");
+                    string mexe2 = Arg(args, "--magi2-exe", "");
+                    if (mroot2.Length > 0 || mexe2.Length > 0) form.SetMagi2PathsForTest(mroot2, mexe2);
+                    // 开发用：把 Refiner 二采开关和参数摆上界面（截图核对排版用）
+                    if (Arg(args, "--magi2-refiner", "0") == "1")
+                    {
+                        int rn = 220;
+                        int.TryParse(Arg(args, "--magi2-ref-noise", "220"), out rn);
+                        form.SetMagi2RefinerForTest(true, Arg(args, "--magi2-ref-scale", "trained"), rn,
+                            Arg(args, "--magi2-ref-dir", ""), Arg(args, "--magi2-ref-lora", ""),
+                            Arg(args, "--magi2-ref-python", ""));
+                        System.Windows.Forms.Application.DoEvents();
+                    }
                     // 开发用：截图确认「自定义…」弹窗排版（--shot-magi2-dialog 文件.png [--shot-magi2-dialog-aspect 1]）
                     string mds = Arg(args, "--shot-magi2-dialog", "");
                     if (mds.Length > 0)
